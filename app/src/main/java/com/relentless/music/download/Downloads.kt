@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.util.concurrent.Executors
 
@@ -58,11 +59,16 @@ class Downloads(private val context: Context) {
 
     init {
         manager.addListener(object : DownloadManager.Listener {
-            override fun onInitialized(downloadManager: DownloadManager) = refresh()
-            override fun onDownloadChanged(downloadManager: DownloadManager, download: Download, finalException: Exception?) = refresh()
-            override fun onDownloadRemoved(downloadManager: DownloadManager, download: Download) = refresh()
+            override fun onInitialized(downloadManager: DownloadManager) = loadAll()
+            override fun onDownloadChanged(downloadManager: DownloadManager, download: Download, finalException: Exception?) {
+                entry(download)?.let { _all.value = _all.value + (it.song.id to it) }
+                pollWhileActive()
+            }
+            override fun onDownloadRemoved(downloadManager: DownloadManager, download: Download) {
+                _all.value = _all.value - download.request.id
+            }
         })
-        refresh()
+        loadAll()
     }
 
     private fun entry(d: Download): DownloadEntry? {
@@ -70,33 +76,47 @@ class Downloads(private val context: Context) {
         return DownloadEntry(song, d.state, d.percentDownloaded.coerceAtLeast(0f), d.bytesDownloaded)
     }
 
-    private fun refresh() {
-        // Everything saved, newest progress on top for the ones under way.
-        val out = LinkedHashMap<String, DownloadEntry>()
-        manager.downloadIndex.getDownloads().use { c -> while (c.moveToNext()) entry(c.download)?.let { out[it.song.id] = it } }
-        manager.currentDownloads.forEach { d -> entry(d)?.let { out[it.song.id] = it } }
-        _all.value = out
-        // Progress isn't announced as it goes: while anything downloads, it's read twice a second.
-        if (_all.value.values.any { it.active }) {
-            if (poll?.isActive != true) poll = scope.launch {
-                while (isActive && _all.value.values.any { it.active }) { delay(500); refreshProgress() }
+    /** Everything saved, read from the index off the main thread; changes after that come one download at a time. */
+    private fun loadAll() {
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                val out = LinkedHashMap<String, DownloadEntry>()
+                runCatching { manager.downloadIndex.getDownloads().use { c -> while (c.moveToNext()) entry(c.download)?.let { out[it.song.id] = it } } }
+                out
             }
+            manager.currentDownloads.forEach { d -> entry(d)?.let { saved[it.song.id] = it } }
+            // Anything that changed while the index was read keeps its newer state.
+            _all.value = saved + _all.value
+            pollWhileActive()
         }
     }
 
-    /** How far a saved playlist or album has got: songs done and the whole as 0..1, or null if none of it is saved. */
-    fun progressOf(songIds: List<String>): Pair<Int, Float>? {
+    /** Progress isn't announced as it goes: while anything downloads, it's read twice a second. */
+    private fun pollWhileActive() {
+        if (poll?.isActive == true || _all.value.values.none { it.active }) return
+        poll = scope.launch {
+            while (isActive && _all.value.values.any { it.active }) { delay(500); refreshProgress() }
+        }
+    }
+
+    /**
+     * How far a saved playlist or album has got, or null if none of it is saved. It's [finished] once nothing in it is
+     * still on its way, even if some songs failed: those show inside it, to retry.
+     */
+    data class Progress(val done: Int, val failed: Int, val fraction: Float, val finished: Boolean)
+
+    fun progressOf(songIds: List<String>): Progress? {
         if (songIds.isEmpty()) return null
-        val entries = songIds.mapNotNull { _all.value[it] }
+        val all = _all.value
+        val entries = songIds.mapNotNull { all[it] }
         if (entries.isEmpty()) return null
-        val done = entries.count { it.done }
-        val frac = songIds.sumOf { id -> _all.value[id]?.let { if (it.done) 100.0 else it.percent.toDouble() } ?: 0.0 } / (songIds.size * 100.0)
-        return done to frac.toFloat().coerceIn(0f, 1f)
+        val frac = songIds.sumOf { id -> all[id]?.let { if (it.done) 100.0 else it.percent.toDouble() } ?: 0.0 } / (songIds.size * 100.0)
+        return Progress(entries.count { it.done }, entries.count { it.failed }, frac.toFloat().coerceIn(0f, 1f), entries.none { it.active })
     }
 
     private fun refreshProgress() {
-        val now = manager.currentDownloads.mapNotNull(::entry).associateBy { it.song.id }
-        if (now.isNotEmpty()) _all.value = _all.value + now
+        val now = manager.currentDownloads.mapNotNull(::entry).filter { _all.value[it.song.id] != it }
+        if (now.isNotEmpty()) _all.value = _all.value + now.associateBy { it.song.id }
     }
 
     /**
@@ -136,10 +156,17 @@ class RelDownloadService : DownloadService(2, DEFAULT_FOREGROUND_NOTIFICATION_UP
 
     override fun getScheduler(): Scheduler? = null
 
-    override fun getForegroundNotification(downloads: MutableList<Download>, notMetRequirements: Int): Notification =
-        DownloadNotificationHelper(this, CHANNEL).buildProgressNotification(
-            this, R.drawable.ic_download, null, null, downloads, notMetRequirements,
+    override fun getForegroundNotification(downloads: MutableList<Download>, notMetRequirements: Int): Notification {
+        // How many songs are still to come: it counts down as each one is saved.
+        val left = downloads.count { it.state == Download.STATE_QUEUED || it.state == Download.STATE_DOWNLOADING || it.state == Download.STATE_RESTARTING }
+        val open = android.app.PendingIntent.getActivity(
+            this, 0, android.content.Intent(this, com.relentless.music.MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        return DownloadNotificationHelper(this, CHANNEL).buildProgressNotification(
+            this, R.drawable.ic_download, open, if (left > 0) resources.getQuantityString(R.plurals.songs_left, left, left) else null, downloads, notMetRequirements,
+        )
+    }
 
     companion object {
         fun ensureChannel(context: Context) {

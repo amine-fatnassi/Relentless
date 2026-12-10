@@ -210,4 +210,13 @@
     <string name="remove">Remove</string>
     <string name="recommended_for_you">Recommended for you</string>
     <string name="fill_query">Use this search</string>
+    <string name="remove_from_playlist">Remove from playlist</string>
+    <plurals name="songs_left">
+        <item quantity="one">%1$d song left</item>
+        <item quantity="other">%1$d songs left</item>
+    </plurals>
+    <plurals name="not_downloaded">
+        <item quantity="one">%1$d not downloaded</item>
+        <item quantity="other">%1$d not downloaded</item>
+    </plurals>
 </resources>

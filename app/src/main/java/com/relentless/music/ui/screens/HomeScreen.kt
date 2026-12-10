@@ -40,11 +40,11 @@ fun HomeScreen(nav: Nav) {
     val account by AppGraph.accounts.state.collectAsState()
     val downloads by AppGraph.downloads.all.collectAsState()
     val playing by AppGraph.player.state.collectAsState()
-    val load = rememberLoad("home:${account.cookie.hashCode()}:${account.dataSyncId}:${account.authUser}") {
-        val first = AppGraph.ytm.home()
-        val more = first.continuation?.let { runCatching { AppGraph.ytm.home(it).shelves }.getOrNull() }.orEmpty()
-        first.shelves + more
-    }
+    // The first page shows (and ends the launch animation) as soon as it's here; the second fills in under it.
+    val load = rememberLoad("home:${account.cookie.hashCode()}:${account.dataSyncId}:${account.authUser}") { AppGraph.homeFirstPage() }
+    val token = (load.state as? Load.Ready<com.relentless.music.data.model.HomeFeed>)?.value?.continuation
+    val more = token?.let { rememberLoad("home-more:$it") { AppGraph.ytm.home(it).shelves } }
+    val moreShelves = (more?.state as? Load.Ready<List<Shelf>>)?.value.orEmpty()
     val plays by AppGraph.history.plays.collectAsState()
     val local = remember(plays) { AppGraph.history.recent(20) }
     // Signed in, YouTube Music's own history fills in behind this phone's (it's all there is on day one).
@@ -86,10 +86,10 @@ fun HomeScreen(nav: Nav) {
             item { recentShelf() }
             item { FailedState(s, load::reload) }
         }
-        is Load.Ready<List<Shelf>> -> LazyColumn(Modifier.fillMaxSize()) {
-            item { header() }
-            item { recentShelf() }
-            items(s.value, key = { it.title + it.items.firstOrNull()?.id }) { shelf ->
+        is Load.Ready<com.relentless.music.data.model.HomeFeed> -> LazyColumn(Modifier.fillMaxSize()) {
+            item(contentType = "header") { header() }
+            item(contentType = "recent") { recentShelf() }
+            items((s.value.shelves + moreShelves).distinctBy { it.title + it.items.firstOrNull()?.id }, key = { it.title + it.items.firstOrNull()?.id }, contentType = { if (it.rows) "rows" else "cards" }) { shelf ->
                 ShelfView(shelf, nav::item, downloads, playing.song?.id)
             }
             item { Spacer(Modifier.height(Space.lg)) }

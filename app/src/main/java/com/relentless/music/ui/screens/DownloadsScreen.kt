@@ -31,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.LaunchedEffect
 import com.relentless.music.data.local.matching
+import com.relentless.music.data.library.byLastPlayed
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,17 +60,27 @@ import com.relentless.music.ui.theme.Radius
 import com.relentless.music.ui.theme.Rl
 import com.relentless.music.ui.theme.Space
 
-/** A group of downloaded songs: a saved playlist or album, or all of one artist's. */
-data class DownloadGroup(val key: String, val title: String, val subtitle: String, val cover: String?, val songs: List<Song>, val round: Boolean = false)
+/**
+ * A group of downloaded songs: a saved playlist or album, or all of one artist's. [songs] are the ones saved (what
+ * plays); [entries] also has the ones that failed or are still coming, so they can be seen and retried.
+ */
+data class DownloadGroup(
+    val key: String, val title: String, val subtitle: String, val cover: String?, val songs: List<Song>, val round: Boolean = false,
+    val entries: List<DownloadEntry> = emptyList(),
+) {
+    val failed: Int get() = entries.count { it.failed }
+}
 
 /** The downloads grouped three ways, from the songs actually saved (so all of it works offline). */
-private fun groups(kind: String, done: List<Song>, entries: Map<String, DownloadEntry>): List<DownloadGroup> = when (kind) {
+private fun groups(kind: String, done: List<Song>, entries: Map<String, DownloadEntry>, played: Map<String, Long> = emptyMap()): List<DownloadGroup> = when (kind) {
     "playlist", "album" -> {
         val album = kind == "album"
-        val saved = AppGraph.saved.all.value.filter { it.album == album }.mapNotNull { c ->
+        // The one played from last first, then newest saved.
+        val saved = AppGraph.saved.all.value.filter { it.album == album }.byLastPlayed(played) { it.id }.mapNotNull { c ->
             // Listed from the moment it's saved, even before its first song is done (its row shows the progress).
-            val songs = c.songIds.mapNotNull { id -> entries[id]?.takeIf { it.done }?.song }
-            if (c.songIds.none { it in entries }) null else DownloadGroup("$kind:${c.id}", c.title, c.subtitle, c.thumbnail, songs)
+            val all = c.songIds.mapNotNull { id -> entries[id] }
+            if (all.isEmpty()) null
+            else DownloadGroup("$kind:${c.id}", c.title, c.subtitle, c.thumbnail, all.filter { it.done }.map { it.song }, entries = all)
         }
         if (!album) saved else {
             // Albums also from single songs saved on their own: every album with at least one song here.
@@ -95,13 +106,18 @@ private val kinds = listOf("songs", "device", "playlist", "album", "artist")
 fun DownloadsScreen(nav: Nav) {
     val all by AppGraph.downloads.all.collectAsState()
     val online by AppGraph.network.online.collectAsState()
-    AppGraph.saved.all.collectAsState().value // regroup when a collection is saved
+    val savedList by AppGraph.saved.all.collectAsState() // regroup when a collection is saved
+    val played by AppGraph.played.at.collectAsState()
+    val device by AppGraph.local.songs.collectAsState()
     var section by rememberSaveable { mutableIntStateOf(0) }
     var query by rememberSaveable { mutableStateOf("") }
-    val entries = all.values.toList().asReversed()
-    val done = entries.filter { it.done }.map { it.song }
-    val shownEntries = if (query.isBlank()) entries else entries.filter { listOf(it.song).matching(query).isNotEmpty() }
-    val shownDone = shownEntries.filter { it.done }.map { it.song }
+    // Worked out again only when the downloads, the saved playlists or the search change, not on every frame.
+    val entries = remember(all) { all.values.toList().asReversed() }
+    val done = remember(entries) { entries.filter { it.done }.map { it.song } }
+    val shownEntries = remember(entries, query) { if (query.isBlank()) entries else entries.filter { listOf(it.song).matching(query).isNotEmpty() } }
+    val shownDone = remember(shownEntries) { shownEntries.filter { it.done }.map { it.song } }
+    val allGroups = remember(all, done, savedList, played) { kinds.associateWith { k -> if (k == "songs" || k == "device") emptyList() else groups(k, done, all, played) } }
+    val counts = listOf(done.size, device?.size, allGroups["playlist"]?.size, allGroups["album"]?.size, allGroups["artist"]?.size)
     Column(Modifier.fillMaxSize()) {
         SectionHeader(
             stringResource(R.string.downloads_title),
@@ -111,7 +127,11 @@ fun DownloadsScreen(nav: Nav) {
         if (!online) OfflineBanner()
         SearchField(query, { query = it }, onSubmit = {}, modifier = Modifier.padding(horizontal = Space.md, vertical = Space.xs), hint = R.string.downloads_search_hint)
         LazyRow(contentPadding = PaddingValues(horizontal = Space.md, vertical = Space.sm), horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
-            items(sections.size) { i -> Chip(stringResource(sections[i]), i == section) { section = i } }
+            items(sections.size) { i ->
+                // Each section says how many it holds.
+                val n = counts[i]
+                Chip(if (n == null || n == 0) stringResource(sections[i]) else "${stringResource(sections[i])} · $n", i == section) { section = i }
+            }
         }
         when {
             section == 1 -> DeviceSongs(query)
@@ -121,10 +141,12 @@ fun DownloadsScreen(nav: Nav) {
                 SongList(shownEntries, shownDone)
             }
             else -> {
-                val list = groups(kinds[section], done, all).filter { g -> g.title.contains(query.trim(), ignoreCase = true) || g.songs.matching(query).isNotEmpty() }
+                val list = remember(allGroups, section, query) {
+                    allGroups[kinds[section]].orEmpty().filter { g -> g.title.contains(query.trim(), ignoreCase = true) || g.songs.matching(query).isNotEmpty() }
+                }
                 if (list.isEmpty()) Text(stringResource(R.string.library_nothing), style = Rl.type.body, color = Rl.colors.inkMuted, modifier = Modifier.padding(Space.md))
                 else LazyColumn(Modifier.fillMaxSize()) {
-                    items(list, key = { it.key }) { g -> GroupRow(g) { nav.open(Route.Downloaded(g.key)) } }
+                    items(list, key = { it.key }, contentType = { "group" }) { g -> GroupRow(g) { nav.open(Route.Downloaded(g.key)) } }
                     item { Spacer(Modifier.height(Space.lg)) }
                 }
             }
@@ -155,7 +177,7 @@ private fun DeviceSongs(query: String) {
     val sel = com.relentless.music.ui.components.rememberSelection()
     Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.weight(1f)) {
-            items(shown, key = { it.id }) { s ->
+            items(shown, key = { it.id }, contentType = { "song" }) { s ->
                 SongRow(
                     s, onClick = { if (sel.active) sel.toggle(s.id) else AppGraph.player.play(shown, shown.indexOf(s)) },
                     playing = s.id == playing.song?.id, onLongClick = { sel.toggle(s.id) }, selected = sel.state(s.id),
@@ -180,37 +202,39 @@ fun DownloadedGroupScreen(key: String, nav: Nav) {
             Artwork(g.cover, 160.dp, shape = if (g.round) CircleShape else RoundedCornerShape(Radius.md), px = 544)
             Spacer(Modifier.height(Space.sm))
             Text(g.title, style = Rl.type.headline, color = Rl.colors.ink)
-            Text(pluralStringResource(R.plurals.songs_count, g.songs.size, g.songs.size), style = Rl.type.bodySm, color = Rl.colors.inkMuted)
+            Text(groupCount(g), style = Rl.type.bodySm, color = Rl.colors.inkMuted)
         }
-        PlayButtons(g.songs)
-        SongList(g.songs.mapNotNull { all[it.id] }, g.songs)
+        // A saved playlist or album lists every song, the ones that didn't download too (tap one to try again).
+        val source = g.key.takeIf { it.startsWith("playlist:") || it.startsWith("album:") }?.substringAfter(':')
+        PlayButtons(g.songs, source)
+        SongList(g.entries.ifEmpty { g.songs.mapNotNull { all[it.id] } }, g.songs, source)
     }
 }
 
 @Composable
-private fun PlayButtons(songs: List<Song>) {
+private fun PlayButtons(songs: List<Song>, source: String? = null) {
     if (songs.isEmpty()) return
     Row(Modifier.padding(horizontal = Space.md, vertical = Space.xs), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-        PrimaryButton(stringResource(R.string.play), { AppGraph.player.play(songs) })
-        SecondaryButton(stringResource(R.string.shuffle), { AppGraph.player.play(songs.shuffled()) })
+        PrimaryButton(stringResource(R.string.play), { AppGraph.player.play(songs); source?.let(AppGraph.played::played) })
+        SecondaryButton(stringResource(R.string.shuffle), { AppGraph.player.play(songs.shuffled()); source?.let(AppGraph.played::played) })
     }
 }
 
 @Composable
-private fun SongList(entries: List<DownloadEntry>, done: List<Song>) {
+private fun SongList(entries: List<DownloadEntry>, done: List<Song>, source: String? = null) {
     val playing by AppGraph.player.state.collectAsState()
     val ctx = LocalContext.current
     // Removing is done by picking songs (long-press), not a button on every row.
     val sel = com.relentless.music.ui.components.rememberSelection()
     Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.weight(1f)) {
-            items(entries, key = { it.song.id }) { e ->
+            items(entries, key = { it.song.id }, contentType = { "song" }) { e ->
                 SongRow(
                     e.song,
                     onClick = {
                         when {
                             sel.active -> sel.toggle(e.song.id)
-                            e.done -> AppGraph.player.play(done, done.indexOf(e.song).coerceAtLeast(0))
+                            e.done -> { AppGraph.player.play(done, done.indexOf(e.song).coerceAtLeast(0)); source?.let(AppGraph.played::played) }
                             e.failed -> AppGraph.downloads.retry(e.song)
                         }
                     },
@@ -243,7 +267,7 @@ private fun GroupRow(g: DownloadGroup, onClick: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(g.title, style = Rl.type.titleSm, color = Rl.colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                listOf(g.subtitle, pluralStringResource(R.plurals.songs_count, g.songs.size, g.songs.size)).filter { it.isNotBlank() }.joinToString(" · "),
+                listOf(g.subtitle, groupCount(g)).filter { it.isNotBlank() }.joinToString(" · "),
                 style = Rl.type.bodySm, color = Rl.colors.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
@@ -252,6 +276,13 @@ private fun GroupRow(g: DownloadGroup, onClick: () -> Unit) {
         }
         Icon(painterResource(R.drawable.ic_chevron), null, tint = Rl.colors.inkMuted)
     }
+}
+
+/** "12 songs", and how many didn't download when some failed. */
+@Composable
+private fun groupCount(g: DownloadGroup): String {
+    val songs = pluralStringResource(R.plurals.songs_count, g.songs.size, g.songs.size)
+    return if (g.failed == 0) songs else "$songs · ${pluralStringResource(R.plurals.not_downloaded, g.failed, g.failed)}"
 }
 
 /** Shown over downloads while there's no connection. */

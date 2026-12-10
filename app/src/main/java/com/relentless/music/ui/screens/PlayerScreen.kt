@@ -157,7 +157,9 @@ fun PlayerScreen(onClose: () -> Unit, nav: com.relentless.music.ui.Nav) {
     val downloads by AppGraph.downloads.all.collectAsState()
     val pos = rememberPosition()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    BoxWithConstraints(Modifier.fillMaxSize().background(c.bg).clickable(enabled = false) {}) {
+    // How far the player has been pulled down to close it.
+    val dismissY = remember { androidx.compose.animation.core.Animatable(0f) }
+    BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { translationY = dismissY.value }.background(c.bg).clickable(enabled = false) {}) {
         val full = constraints.maxHeight.toFloat()
         // How far down the Up next / Lyrics / Related sheet is: [full] closed, 0 open.
         val sheetY = remember { androidx.compose.animation.core.Animatable(full) }
@@ -176,8 +178,30 @@ fun PlayerScreen(onClose: () -> Unit, nav: com.relentless.music.ui.Nav) {
         }
         androidx.activity.compose.BackHandler(enabled = sheetY.targetValue < full) { settle(false) }
 
+        // Swiping down anywhere on the player pulls it down with the finger; let go past a quarter of the screen, or
+        // flick down, and it closes; otherwise it springs back. Not while Up next / Lyrics / Related is open.
+        val closeDrag = Modifier.pointerInput(full) {
+            var lastDy = 0f
+            detectVerticalDragGestures(
+                onDragStart = { lastDy = 0f },
+                onDragEnd = {
+                    val close = dismissY.value > full / 4 || (lastDy > 4f && dismissY.value > 0f)
+                    scope.launch {
+                        if (close) { dismissY.animateTo(full, tween(Motion.BASE, easing = Motion.EaseOut)); onClose() }
+                        else dismissY.animateTo(0f, androidx.compose.animation.core.spring())
+                    }
+                },
+                onDragCancel = { scope.launch { dismissY.animateTo(0f) } },
+            ) { change, dy ->
+                if (sheetY.value < full) return@detectVerticalDragGestures
+                change.consume()
+                lastDy = dy
+                scope.launch { dismissY.snapTo((dismissY.value + dy).coerceIn(0f, full)) }
+            }
+        }
+
         Column(
-            Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+            Modifier.fillMaxSize().then(closeDrag).windowInsetsPadding(WindowInsets.safeDrawing),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = Space.xs), contentAlignment = Alignment.Center) {
@@ -185,7 +209,7 @@ fun PlayerScreen(onClose: () -> Unit, nav: com.relentless.music.ui.Nav) {
                     Icon(painterResource(R.drawable.ic_collapse), stringResource(R.string.close), tint = c.ink)
                 }
                 SongVideoSwitch(video) { video = it }
-                if (song != null) IconButton(onClick = { com.relentless.music.ui.components.SongMenu.open(song) }, modifier = Modifier.align(Alignment.CenterEnd)) {
+                if (song != null) IconButton(onClick = { com.relentless.music.ui.components.SongMenu.open(song, AppGraph.player.removeFromSource?.invoke(song)) }, modifier = Modifier.align(Alignment.CenterEnd)) {
                     Icon(painterResource(R.drawable.ic_more), stringResource(R.string.more), tint = c.ink)
                 }
             }

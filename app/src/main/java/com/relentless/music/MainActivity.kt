@@ -79,6 +79,10 @@ class MainActivity : ComponentActivity() {
 
         // The splash hands over to [LaunchLoader], which draws the same mark in the same place: no exit animation.
         splash.setOnExitAnimationListener { it.remove() }
+        // Home starts loading now, under the splash and the launch animation, not after them. A fresh start (not a
+        // rotation) waits for Home again, even when the app's process stayed alive for the music.
+        if (savedInstanceState == null) AppGraph.homeReady.value = false
+        AppGraph.prefetchHome()
 
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -109,6 +113,8 @@ private fun AppShell() {
     // Pages opened over the tabs, as text so they survive rotation.
     val stack = rememberSaveable(saver = listSaver(save = { it.toList() }, restore = { it.toMutableStateList() })) { mutableStateListOf<String>() }
     var playerOpen by rememberSaveable { mutableStateOf(false) }
+    // Each opening gets a fresh player page (one swiped away mid-close must not come back still pulled down).
+    var opens by remember { mutableIntStateOf(0) }
     val playing by AppGraph.player.state.collectAsState()
     val nav = remember { Nav(open = { stack.add(it.encode()) }, back = { stack.removeLastOrNull() }) }
     val tabs = listOf(
@@ -164,7 +170,7 @@ private fun AppShell() {
                 }
             }
             UpdateBar()
-            if (playing.song != null) MiniPlayer { playerOpen = true }
+            if (playing.song != null) MiniPlayer { opens++; playerOpen = true }
             TabBar(tabs, tab) { tab = it; stack.clear() }
         }
         NoticeHost(Modifier.align(Alignment.BottomCenter).padding(bottom = 140.dp))
@@ -172,13 +178,14 @@ private fun AppShell() {
         val overPlayer = remember { Nav(open = { playerOpen = false; stack.add(it.encode()) }, back = {}) }
         var launched by rememberSaveable { mutableStateOf(false) }
         val homeReady by AppGraph.homeReady.collectAsState()
-        if (!launched) LaunchLoader(ready = homeReady) { launched = true }
+        // Offline, Home won't load: don't hold the animation for it.
+        if (!launched) LaunchLoader(ready = homeReady || !online) { launched = true }
         AnimatedVisibility(
             playerOpen,
             enter = slideInVertically(tween(Motion.SLOW, easing = Motion.EaseOut)) { it },
             exit = slideOutVertically(tween(Motion.SLOW, easing = Motion.EaseOut)) { it },
         ) {
-            PlayerScreen({ playerOpen = false }, overPlayer)
+            key(opens) { PlayerScreen({ playerOpen = false }, overPlayer) }
         }
         SongMenuSheet(overPlayer)
     }

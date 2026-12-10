@@ -42,7 +42,7 @@
 - **Background playback**, with media notification and lock-screen controls (Media3 `MediaSessionService`).
 - **Player, laid out like YouTube Music**
   - A **Song / Video** switch at the top. The cover and the music video share the same square; the video plays muted, kept in step with the audio.
-  - **Swipe the cover sideways** to skip to the next or previous song.
+  - **Swipe the cover sideways** to skip to the next or previous song; **swipe down** anywhere to close the player.
   - A slim progress bar you can tap or drag; the handle grows and the time follows your finger.
   - A single **play-order button** that cycles through *in order → shuffle → repeat all → repeat one*.
   - **Up next · Lyrics · Related** at the bottom. Swipe them up (or tap one) to see:
@@ -54,7 +54,8 @@
   - With nothing typed, it shows your recent searches and songs recommended from what you've been playing.
   - While you type, matching past searches and YouTube's suggestions; the ↖ arrow copies one into the box. Search history stays on the phone.
 - **Pick several songs at once:** long-press a song in a playlist, album, artist page or Downloads, tap more, then Play next, Queue, Download, Add to playlist or Remove them together. With one song picked, *More* opens its full menu (Start radio, Go to artist, …).
-- **Edit your own playlists:** drag the ≡ handle to reorder songs, or pick songs and *Remove* them. Changes are saved to YouTube Music.
+- **Edit your own playlists:** drag the ≡ handle to reorder songs, or remove songs (pick them and *Remove*, or *Remove from playlist* in a song's menu, also from the player while it plays). Changes show at once and keep saving to YouTube Music even if you leave the page right away.
+- **Last played first:** the playlist or album you last played from moves to the top of your Library and Downloads lists.
 
 ### 📻 Smarter radio
 Radio starts from YouTube's own radio for the song (`RDAMVM…`). Relentless then reshapes it using your own listening history, all kept on the phone:
@@ -68,11 +69,12 @@ Each of these can be switched off in Settings.
 ### ⬇️ Offline
 - **Downloads** for single songs, or *Download all* for a whole album or playlist. Downloads are fetched in 1 MB range pieces, which gets around googlevideo's throttling.
   - **Songs already saved are never downloaded twice.** A playlist that shares songs with one you downloaded before only fetches the new ones.
-  - A playlist or album that's downloading shows a **progress ring** on its row and card everywhere, and a check once it's all saved.
+  - A playlist or album that's downloading shows a **progress ring** on its row and card everywhere, and a check once it's done. Songs that failed to download don't keep it spinning: they're listed inside it, to retry with a tap.
+  - The download notification shows **how many songs are left**, counting down as each one is saved.
 - **Offline is detected automatically.** When the connection drops, the app takes you to Downloads.
 - **Downloads tab**
   - A search bar at the top filters the songs and groups.
-  - Songs are grouped by **Songs · Playlists · Albums · Artists**, and each group opens its own page.
+  - Songs are grouped by **Songs · Playlists · Albums · Artists**, each showing how many it holds, and each group opens its own page.
   - **Music files on your phone** appear under *On this device*. They're read from the system media library and play straight from the file.
 - **Offline search:** with no connection, the Search tab looks through your downloads and phone music instead.
 

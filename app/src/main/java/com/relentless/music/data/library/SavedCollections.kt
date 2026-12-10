@@ -30,6 +30,13 @@ class SavedCollections(context: Context) {
     fun save(c: SavedCollection) = write(listOf(c) + _all.value.filter { it.id != c.id })
     fun remove(id: String) = write(_all.value.filter { it.id != id })
 
+    /** Songs taken out of a saved playlist leave its downloaded group too. */
+    fun removeSongs(id: String, songIds: Set<String>) {
+        val key = id.removePrefix("VL")
+        if (_all.value.none { it.id.removePrefix("VL") == key }) return
+        write(_all.value.map { c -> if (c.id.removePrefix("VL") == key) c.copy(songIds = c.songIds.filter { it !in songIds }) else c })
+    }
+
     private fun write(list: List<SavedCollection>) {
         _all.value = list
         prefs.edit { putString("all", Json.encodeToString(ser, list)) }

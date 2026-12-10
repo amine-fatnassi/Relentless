@@ -21,6 +21,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import com.relentless.music.data.library.byLastPlayed
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -111,11 +113,18 @@ private fun LibraryList(key: String, section: Int, nav: Nav) {
             else -> AppGraph.ytm.libraryArtists()
         }
     }
+    val played by AppGraph.played.at.collectAsState()
     when (val s = load.state) {
         Load.Loading -> SkeletonGroup { Column { repeat(8) { SongRowSkeleton() } } }
         is Load.Failed -> FailedState(s, load::reload)
-        is Load.Ready<List<BrowseItem>> -> if (s.value.isEmpty()) Nothing() else LazyColumn(Modifier.fillMaxSize()) {
-            items(s.value, key = { it.id }) { item -> ItemRow(item) { nav.item(item) } }
+        is Load.Ready<List<BrowseItem>> -> {
+            // Playlists and albums played from last come first; artists keep YouTube's order.
+            val list = remember(s.value, played, section) {
+                if (section == 0 || section == 2) s.value.byLastPlayed(played) { it.id } else s.value
+            }
+            if (list.isEmpty()) Nothing() else LazyColumn(Modifier.fillMaxSize()) {
+                items(list, key = { it.id }, contentType = { "row" }) { item -> ItemRow(item) { nav.item(item) } }
+            }
         }
     }
 }

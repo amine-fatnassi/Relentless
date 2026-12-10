@@ -36,8 +36,12 @@ enum class PlayMode { IN_ORDER, SHUFFLE, REPEAT_ALL, REPEAT_ONE }
 
 /** YouTube's thumbnail links name their size; ask for a sharp one. */
 fun hiRes(url: String?, size: Int = 544): String? = url
-    ?.replace(Regex("=w\\d+-h\\d+"), "=w$size-h$size")
-    ?.replace(Regex("=s\\d+"), "=s$size")
+    ?.replace(SIZE_WH, "=w$size-h$size")
+    ?.replace(SIZE_S, "=s$size")
+
+// Built once: every cover drawn goes through [hiRes].
+private val SIZE_WH = Regex("=w\\d+-h\\d+")
+private val SIZE_S = Regex("=s\\d+")
 
 /**
  * The app's handle on [PlaybackService]: what's playing, and the ways to start music. A radio keeps going: when a
@@ -147,9 +151,16 @@ class PlayerConnection(context: Context) {
             .build()
     }
 
+    /**
+     * Set by the channel's own playlist when it starts playing: for a song of it, how to take that song out (the
+     * player's menu offers it). Any other music played clears it.
+     */
+    var removeFromSource: ((Song) -> (() -> Unit)?)? = null
+
     /** Plays [list] from [index], nothing after it. */
     fun play(list: List<Song>, index: Int = 0) {
         if (list.isEmpty()) return
+        removeFromSource = null
         radioContinuation = null
         radioSeed = null
         withController { c ->

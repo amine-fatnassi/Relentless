@@ -57,7 +57,7 @@ private const val MARK = 0.48f
 
 /**
  * The launch screen after the system splash: the logo's disc, a ring of equalizer bars around it moving like live
- * music, notes drifting off it, and the motto underneath. When [ready] (or after 2.5 s at most) the ring settles and
+ * music, notes drifting off it, and the motto underneath. When [ready] (or after 3 s at most) the ring settles and
  * everything fades into the app. With animations off it only fades.
  */
 @Composable
@@ -79,9 +79,10 @@ fun LaunchLoader(ready: Boolean, onDone: () -> Unit) {
     }
     val readyNow by rememberUpdatedState(ready)
     LaunchedEffect(Unit) {
-        // Long enough to be seen, never longer than 2.5 s: Home has its own placeholders after that.
+        // Long enough to be seen; it waits for Home (loading since the app opened) up to 3 s, then Home's own
+        // placeholders take over.
         delay(700)
-        withTimeoutOrNull(1_800) { snapshotFlow { readyNow }.first { it } }
+        withTimeoutOrNull(2_300) { snapshotFlow { readyNow }.first { it } }
         ring.animateTo(0f, tween(Motion.SLOW, easing = Motion.EaseOut))
         running = false
         alpha.animateTo(0f, tween(Motion.BASE, easing = Motion.EaseOut))

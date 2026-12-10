@@ -68,7 +68,10 @@ fun Artwork(url: String?, size: Dp, modifier: Modifier = Modifier, shape: Shape 
     Box(modifier.size(size).clip(shape).background(Rl.colors.surfaceAlt), contentAlignment = Alignment.Center) {
         // The note sits under the picture: it shows when there is none, or it fails (a phone file with no cover).
         Icon(painterResource(R.drawable.ic_music), null, tint = Rl.colors.inkMuted, modifier = Modifier.size(size / 3))
-        if (url != null) AsyncImage(hiRes(url, px), null, Modifier.size(size), contentScale = ContentScale.Crop)
+        if (url != null) {
+            val sized = androidx.compose.runtime.remember(url, px) { hiRes(url, px) }
+            AsyncImage(sized, null, Modifier.size(size), contentScale = ContentScale.Crop)
+        }
     }
 }
 
@@ -168,8 +171,10 @@ fun CollectionMark(id: String, modifier: Modifier = Modifier) {
     val c = Rl.colors
     val saved = savedCollection(id) ?: return
     AppGraph.downloads.all.collectAsState().value // follow progress
-    val (done, frac) = AppGraph.downloads.progressOf(saved.songIds) ?: return
-    if (done >= saved.songIds.size) {
+    val p = AppGraph.downloads.progressOf(saved.songIds) ?: return
+    val frac = p.fraction
+    // Done once nothing is still on its way: songs that failed are listed inside, to retry, not left spinning here.
+    if (p.finished) {
         Icon(painterResource(R.drawable.ic_check), stringResource(R.string.downloaded), tint = c.greenDeep, modifier = modifier.size(18.dp))
     } else {
         CircularProgressIndicator(
@@ -229,7 +234,7 @@ fun ShelfView(shelf: Shelf, onItem: (BrowseItem) -> Unit, downloads: Map<String,
             // Columns of four songs side by side; the next column peeks in so it's clear you can swipe.
             val state = rememberLazyListState()
             LazyRow(state = state, flingBehavior = rememberSnapFlingBehavior(state, SnapPosition.Start), contentPadding = PaddingValues(end = Space.lg)) {
-                items(shelf.items.chunked(4)) { column ->
+                items(shelf.items.chunked(4), contentType = { "column" }) { column ->
                     Column(Modifier.fillParentMaxWidth(0.88f)) {
                         column.forEach { item ->
                             if (item is SongItem) SongRow(item.song, { onItem(item) }, download = downloads[item.id], playing = item.id == playingId)
@@ -240,7 +245,7 @@ fun ShelfView(shelf: Shelf, onItem: (BrowseItem) -> Unit, downloads: Map<String,
             }
         } else {
             LazyRow(contentPadding = PaddingValues(horizontal = Space.md), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-                items(shelf.items, key = { it.id + it.title }) { item -> ItemCard(item, { onItem(item) }) }
+                items(shelf.items, key = { it.id + it.title }, contentType = { "card" }) { item -> ItemCard(item, { onItem(item) }) }
             }
         }
     }

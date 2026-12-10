@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
@@ -87,9 +88,10 @@ fun CollectionScreen(id: String, album: Boolean, nav: Nav) {
                         ),
                     )
                 }
-                val edit = if (!album && page.owned) PlaylistEdit(page) { load.replace(it) } else null
-                SongList(page.songs, after = { if (!album) suggestions(page) }, playlist = edit) {
-                    PageHeader(page.thumbnail, page.title, if (album) id else page.id, saveAll, page.subtitle.let { sub ->
+                val edit = if (!album && page.owned) PlaylistEdit(page, onChanged = load::replace, reload = load::reload) else null
+                val source = if (album) id else page.id
+                SongList(page.songs, after = { if (!album) suggestions(page) }, playlist = edit, source = source) {
+                    PageHeader(page.thumbnail, page.title, source, saveAll, page.subtitle.let { sub ->
                         // Playlists already say how many songs they have; albums don't.
                         if (Regex("\\b${page.songs.size}\\b").containsMatchIn(sub)) sub
                         else listOf(sub, pluralStringResource(R.plurals.songs_count, page.songs.size, page.songs.size)).filter { it.isNotBlank() }.joinToString(" • ")
@@ -132,7 +134,7 @@ private fun PageHeader(cover: String?, title: String, savedId: String, downloadA
         if (songs.isNotEmpty()) {
             Spacer(Modifier.height(Space.md))
             Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-                PrimaryButton(stringResource(R.string.play), { AppGraph.player.play(songs) })
+                PrimaryButton(stringResource(R.string.play), { AppGraph.player.play(songs); if (savedId.isNotBlank()) AppGraph.played.played(savedId) })
                 // Once downloading, the button follows it: songs done so far with a ring, then Downloaded.
                 val saved = com.relentless.music.ui.components.savedCollection(savedId)
                 AppGraph.downloads.all.collectAsState().value
@@ -140,14 +142,15 @@ private fun PageHeader(cover: String?, title: String, savedId: String, downloadA
                 val total = songs.count { !it.isLocal }
                 when {
                     progress == null -> SecondaryButton(stringResource(R.string.download_all), downloadAll, icon = R.drawable.ic_download)
-                    progress.first >= total -> SecondaryButton(stringResource(R.string.downloaded), downloadAll, icon = R.drawable.ic_check)
+                    // Finished even if a song failed: it's listed in Downloads, to retry from there.
+                    progress.finished || progress.done >= total -> SecondaryButton(stringResource(R.string.downloaded), downloadAll, icon = R.drawable.ic_check)
                     else -> Row(
                         Modifier.clip(CircleShape).border(1.dp, Rl.colors.borderStrong, CircleShape).padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         com.relentless.music.ui.components.CollectionMark(savedId)
                         Spacer(Modifier.width(Space.xs))
-                        Text(stringResource(R.string.downloading_of, progress.first, total), style = Rl.type.label, color = Rl.colors.ink)
+                        Text(stringResource(R.string.downloading_of, progress.done, total), style = Rl.type.label, color = Rl.colors.ink)
                     }
                 }
             }
@@ -155,8 +158,27 @@ private fun PageHeader(cover: String?, title: String, savedId: String, downloadA
     }
 }
 
-/** The channel's own playlist, which can be reordered and have songs taken out; [onChanged] keeps the page in step. */
-private class PlaylistEdit(val page: CollectionPage, val onChanged: (CollectionPage) -> Unit)
+/**
+ * The channel's own playlist, which can be reordered and have songs taken out. [onChanged] shows a change at once (and
+ * keeps it if the page is opened again); [reload] fetches the playlist afresh when YouTube refused a change.
+ */
+private class PlaylistEdit(val page: CollectionPage, val onChanged: (CollectionPage) -> Unit, val reload: () -> Unit)
+
+/**
+ * Sends one playlist change to YouTube Music. It runs on the app's scope, after any change sent before it, so it is
+ * saved even when the page is left right away.
+ */
+private fun saveEdit(p: PlaylistEdit, done: Int? = null, send: suspend () -> Unit, onSaved: () -> Unit = {}) {
+    val ctx = AppGraph.app // the page may be gone by the time YouTube answers
+    AppGraph.scope.launch {
+        AppGraph.playlistEdits.withLock { runCatching { send() } }
+            .onSuccess { onSaved(); done?.let { com.relentless.music.ui.components.SongMenu.notice(ctx.getString(it)) } }
+            .onFailure {
+                com.relentless.music.ui.components.SongMenu.notice(ctx.getString(R.string.edit_failed, it.message ?: ""))
+                p.reload()
+            }
+    }
+}
 
 /**
  * The page's songs. A long-press starts picking songs (the bar at the bottom acts on them). On the channel's own
@@ -167,13 +189,17 @@ private fun SongList(
     songs: List<Song>,
     after: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {},
     playlist: PlaylistEdit? = null,
+    /** The playlist or album these songs are from: playing one puts it first in lists. */
+    source: String? = null,
     header: @Composable () -> Unit,
 ) {
     val c = Rl.colors
     val downloads by AppGraph.downloads.all.collectAsState()
     val playing by AppGraph.player.state.collectAsState()
     val sel = com.relentless.music.ui.components.rememberSelection(songs)
-    val order = remember(songs) { songs.toMutableStateList() }
+    // One list for the page's life, brought in step when the page changes: the drag handlers keep hold of it.
+    val order = remember { songs.toMutableStateList() }
+    val edit by androidx.compose.runtime.rememberUpdatedState(playlist)
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -182,7 +208,32 @@ private fun SongList(
     var dragDy by remember { mutableFloatStateOf(0f) }
     var from by remember { mutableIntStateOf(-1) }
 
+    androidx.compose.runtime.LaunchedEffect(songs) {
+        if (dragId == null && order.toList() != songs) { order.clear(); order.addAll(songs) }
+    }
+
     fun indexOf(id: String?) = order.indexOfFirst { it.id == id }
+
+    /** Takes songs out of the playlist: gone from the page at once, then saved. */
+    fun removeSongs(picked: List<Song>) {
+        val p = edit ?: return
+        val pairs = picked.mapNotNull { s -> p.page.setIds[s.id]?.let { s.id to it } }
+        if (pairs.isEmpty()) return
+        val gone = pairs.map { it.first }.toSet()
+        p.onChanged(p.page.copy(songs = p.page.songs.filter { it.id !in gone }, setIds = p.page.setIds - gone))
+        saveEdit(p, R.string.removed_from_playlist, send = { AppGraph.ytm.removeFromPlaylist(p.page.id, pairs) }) {
+            AppGraph.saved.removeSongs(p.page.id, gone)
+        }
+    }
+
+    fun play(i: Int) {
+        AppGraph.player.play(order.toList(), i)
+        source?.let(AppGraph.played::played)
+        // Playing the channel's own playlist: the player's menu can take the song playing out of it.
+        if (edit != null) AppGraph.player.removeFromSource = { song ->
+            if (edit?.page?.setIds?.containsKey(song.id) == true) ({ removeSongs(listOf(song)) }) else null
+        }
+    }
 
     // Moves the dragged song past the row under its middle, and scrolls when it nears an edge.
     fun follow() {
@@ -205,20 +256,14 @@ private fun SongList(
     fun drop() {
         val id = dragId ?: return
         dragId = null; dragDy = 0f
-        val p = playlist ?: return
+        val p = edit ?: return
         val to = indexOf(id)
-        val start = from
-        if (to < 0 || to == start) return
+        if (to < 0 || to == from) return
         val setId = p.page.setIds[id] ?: return
         val before = order.getOrNull(to + 1)?.let { p.page.setIds[it.id] }
-        scope.launch {
-            runCatching { AppGraph.ytm.moveInPlaylist(p.page.id, setId, before) }
-                .onSuccess { p.onChanged(p.page.copy(songs = order.toList())) }
-                .onFailure {
-                    order.add(start.coerceAtMost(order.size - 1), order.removeAt(indexOf(id)))
-                    com.relentless.music.ui.components.SongMenu.notice(ctx.getString(R.string.edit_failed, it.message ?: ""))
-                }
-        }
+        // The new order is kept right away (leaving and coming back shows it), then saved in the background.
+        p.onChanged(p.page.copy(songs = order.toList()))
+        saveEdit(p, send = { AppGraph.ytm.moveInPlaylist(p.page.id, setId, before) })
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -228,7 +273,7 @@ private fun SongList(
                 val dragging = song.id == dragId
                 SongRow(
                     song,
-                    onClick = { if (sel.active) sel.toggle(song.id) else AppGraph.player.play(order.toList(), i) },
+                    onClick = { if (sel.active) sel.toggle(song.id) else play(i) },
                     modifier = if (dragging) Modifier.zIndex(1f).graphicsLayer { translationY = dragDy; shadowElevation = 12f }.background(c.bg)
                     else Modifier.animateItem(),
                     download = downloads[song.id],
@@ -253,21 +298,14 @@ private fun SongList(
             after()
             item { Spacer(Modifier.height(Space.lg)) }
         }
-        val remove = playlist?.let { p ->
-            com.relentless.music.ui.components.SelectionAction(R.drawable.ic_delete, R.string.sel_remove_playlist) { picked ->
-                val pairs = picked.mapNotNull { s -> p.page.setIds[s.id]?.let { s.id to it } }
-                scope.launch {
-                    runCatching { AppGraph.ytm.removeFromPlaylist(p.page.id, pairs) }
-                        .onSuccess {
-                            val gone = pairs.map { it.first }.toSet()
-                            p.onChanged(p.page.copy(songs = order.filter { it.id !in gone }, setIds = p.page.setIds - gone))
-                            com.relentless.music.ui.components.SongMenu.notice(ctx.getString(R.string.removed_from_playlist))
-                        }
-                        .onFailure { com.relentless.music.ui.components.SongMenu.notice(ctx.getString(R.string.edit_failed, it.message ?: "")) }
-                }
-            }
+        val remove = playlist?.let {
+            com.relentless.music.ui.components.SelectionAction(R.drawable.ic_delete, R.string.sel_remove_playlist) { picked -> removeSongs(picked) }
         }
-        com.relentless.music.ui.components.SelectionBar(sel, order, listOfNotNull(remove))
+        com.relentless.music.ui.components.SelectionBar(sel, order, listOfNotNull(remove)) { song ->
+            // From the channel's own playlist, the song's menu can also take it out.
+            val inPlaylist = playlist?.page?.setIds?.containsKey(song.id) == true
+            com.relentless.music.ui.components.SongMenu.open(song, if (inPlaylist) ({ removeSongs(listOf(song)) }) else null)
+        }
     }
 }
 
@@ -293,7 +331,6 @@ private fun Suggestions(page: CollectionPage) {
     val have = remember(page.id) { page.songs.map { it.id }.toSet() }
     val load = com.relentless.music.ui.components.rememberLoad("suggest:${page.id}") { AppGraph.ytm.playlistSuggestions(page.id, have).take(15) }
     val added = remember(page.id) { androidx.compose.runtime.mutableStateListOf<String>() }
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val list = (load.state as? Load.Ready<List<Song>>)?.value.orEmpty()
     if (list.isEmpty()) return
@@ -307,7 +344,7 @@ private fun Suggestions(page: CollectionPage) {
                 if (page.owned) {
                     val done = song.id in added
                     SecondaryButton(stringResource(if (done) R.string.added else R.string.add), {
-                        if (!done) scope.launch {
+                        if (!done) AppGraph.scope.launch {
                             runCatching { AppGraph.ytm.addToPlaylist(page.id, listOf(song.id)) }
                                 .onSuccess { added += song.id }
                                 .onFailure { com.relentless.music.ui.components.SongMenu.notice(ctx.getString(R.string.add_failed, it.message ?: "")) }

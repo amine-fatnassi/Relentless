@@ -68,7 +68,7 @@ class SelectionAction(val icon: Int, val label: Int, val run: (List<Song>) -> Un
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SelectionBar(sel: Selection, songs: List<Song>, extra: List<SelectionAction> = emptyList()) {
+fun SelectionBar(sel: Selection, songs: List<Song>, extra: List<SelectionAction> = emptyList(), onMore: (Song) -> Unit = { SongMenu.open(it) }) {
     if (!sel.active) return
     val c = Rl.colors
     val ctx = LocalContext.current
@@ -96,7 +96,7 @@ fun SelectionBar(sel: Selection, songs: List<Song>, extra: List<SelectionAction>
             }
             if (account.signedIn && online.isNotEmpty()) BarAction(R.drawable.ic_add, R.string.sel_playlist) { picking = true }
             extra.forEach { a -> BarAction(a.icon, a.label) { a.run(picked); sel.clear() } }
-            if (picked.size == 1) BarAction(R.drawable.ic_more, R.string.sel_more) { SongMenu.open(picked[0]); sel.clear() }
+            if (picked.size == 1) BarAction(R.drawable.ic_more, R.string.sel_more) { onMore(picked[0]); sel.clear() }
         }
         Spacer(Modifier.height(Space.xxs))
     }

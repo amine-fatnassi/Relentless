@@ -59,8 +59,11 @@ import kotlinx.coroutines.launch
 /** The song a long-press opened the menu for, and short confirmations shown at the bottom. */
 object SongMenu {
     val target = MutableStateFlow<Song?>(null)
+    /** Set when the menu was opened from the channel's own playlist: takes the song out of it. */
+    var removeFromPlaylist: (() -> Unit)? = null
+        private set
     val notices = MutableSharedFlow<String>(extraBufferCapacity = 4)
-    fun open(song: Song) { target.value = song }
+    fun open(song: Song, removeFromPlaylist: (() -> Unit)? = null) { this.removeFromPlaylist = removeFromPlaylist; target.value = song }
     fun notice(text: String) { notices.tryEmit(text) }
 }
 
@@ -104,6 +107,7 @@ fun SongMenuSheet(nav: Nav) {
             if (d == null || d.failed) MenuRow(R.drawable.ic_download, R.string.download) { act { AppGraph.downloads.download(s) } }
             else MenuRow(R.drawable.ic_delete, R.string.remove_download) { act { AppGraph.downloads.remove(s.id) } }
             if (account.signedIn) MenuRow(R.drawable.ic_add, R.string.add_to_playlist) { picking = true }
+            SongMenu.removeFromPlaylist?.let { remove -> MenuRow(R.drawable.ic_delete, R.string.remove_from_playlist) { act { remove() } } }
             s.artists.firstOrNull { it.id != null }?.let { a -> MenuRow(R.drawable.ic_person, R.string.go_to_artist) { act { nav.open(Route.Artist(a.id!!)) } } }
             s.album?.id?.let { id -> MenuRow(R.drawable.ic_album, R.string.go_to_album) { act { nav.open(Route.Album(id)) } } }
         }

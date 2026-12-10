@@ -24,6 +24,7 @@ import com.relentless.music.playback.PlayerConnection
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.async
 
 class App : Application() {
     override fun onCreate() {
@@ -60,6 +61,12 @@ object AppGraph {
     val history by lazy { com.relentless.music.data.history.History(File(app.filesDir, "history.jsonl")) }
     val searchHistory by lazy { com.relentless.music.data.local.SearchHistory(app) }
     val saved by lazy { com.relentless.music.data.library.SavedCollections(app) }
+    val played by lazy { com.relentless.music.data.library.PlayedCollections(app) }
+
+    /** Work that must finish even when the page that started it is closed (saving playlist edits). */
+    val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
+    /** Playlist edits go to YouTube one at a time, in order: a move names the song after it, so order matters. */
+    val playlistEdits = kotlinx.coroutines.sync.Mutex()
     val innerTube by lazy { InnerTube(http, accounts) }
     val ytm by lazy { YouTubeMusic(innerTube) }
     val streams by lazy {
@@ -101,6 +108,40 @@ object AppGraph {
 
     /** True once Home has its first page (or gave up): the launch animation then settles and fades. */
     val homeReady = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+    /** Home's first page, asked for the moment the app opens so it loads under the launch animation. Taken once. */
+    private var homePrefetch: kotlinx.coroutines.Deferred<com.relentless.music.data.model.HomeFeed>? = null
+
+    fun prefetchHome() {
+        if (homePrefetch != null || homeReady.value) return
+        homePrefetch = scope.async {
+            val feed = ytm.home()
+            warmCovers(feed)
+            feed
+        }
+    }
+
+    /** Home's first page: the one already on its way if there is one, else asked for now. */
+    suspend fun homeFirstPage(): com.relentless.music.data.model.HomeFeed {
+        val pending = homePrefetch.also { homePrefetch = null }
+        return pending?.let { runCatching { it.await() }.getOrNull() } ?: ytm.home().also { warmCovers(it) }
+    }
+
+    /**
+     * Loads the covers of Home's top shelves into the image cache (for up to 0.8 s), so they are there when the
+     * launch animation fades instead of popping in after it.
+     */
+    private suspend fun warmCovers(feed: com.relentless.music.data.model.HomeFeed) {
+        val loader = coil3.SingletonImageLoader.get(app)
+        val urls = feed.shelves.take(3).flatMap { shelf ->
+            shelf.items.take(if (shelf.rows) 8 else 4).mapNotNull { com.relentless.music.playback.hiRes(it.thumbnail, if (shelf.rows) 226 else 360) }
+        }
+        kotlinx.coroutines.withTimeoutOrNull(800) {
+            kotlinx.coroutines.coroutineScope {
+                urls.map { u -> async { runCatching { loader.execute(coil3.request.ImageRequest.Builder(app).data(u).build()) } } }.forEach { it.await() }
+            }
+        }
+    }
 
     val downloads by lazy { Downloads(app) }
     val player by lazy { PlayerConnection(app) }
