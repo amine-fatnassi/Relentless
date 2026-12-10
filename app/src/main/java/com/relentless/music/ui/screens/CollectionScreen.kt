@@ -24,6 +24,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.toMutableStateList
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.material3.Icon
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.painterResource
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,7 +87,8 @@ fun CollectionScreen(id: String, album: Boolean, nav: Nav) {
                         ),
                     )
                 }
-                SongList(page.songs, after = { if (!album) suggestions(page) }) {
+                val edit = if (!album && page.owned) PlaylistEdit(page) { load.replace(it) } else null
+                SongList(page.songs, after = { if (!album) suggestions(page) }, playlist = edit) {
                     PageHeader(page.thumbnail, page.title, if (album) id else page.id, saveAll, page.subtitle.let { sub ->
                         // Playlists already say how many songs they have; albums don't.
                         if (Regex("\\b${page.songs.size}\\b").containsMatchIn(sub)) sub
@@ -140,17 +155,119 @@ private fun PageHeader(cover: String?, title: String, savedId: String, downloadA
     }
 }
 
+/** The channel's own playlist, which can be reordered and have songs taken out; [onChanged] keeps the page in step. */
+private class PlaylistEdit(val page: CollectionPage, val onChanged: (CollectionPage) -> Unit)
+
+/**
+ * The page's songs. A long-press starts picking songs (the bar at the bottom acts on them). On the channel's own
+ * playlist each row has a handle at its end: drag it to move the song, and YouTube Music is told where it went.
+ */
 @Composable
-private fun SongList(songs: List<Song>, after: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {}, header: @Composable () -> Unit) {
+private fun SongList(
+    songs: List<Song>,
+    after: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {},
+    playlist: PlaylistEdit? = null,
+    header: @Composable () -> Unit,
+) {
+    val c = Rl.colors
     val downloads by AppGraph.downloads.all.collectAsState()
     val playing by AppGraph.player.state.collectAsState()
-    LazyColumn(Modifier.fillMaxSize()) {
-        item { header() }
-        itemsIndexed(songs, key = { i, s -> "$i:${s.id}" }) { i, song ->
-            SongRow(song, { AppGraph.player.play(songs, i) }, download = downloads[song.id], playing = song.id == playing.song?.id)
+    val sel = com.relentless.music.ui.components.rememberSelection(songs)
+    val order = remember(songs) { songs.toMutableStateList() }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    var dragId by remember { mutableStateOf<String?>(null) }
+    var dragDy by remember { mutableFloatStateOf(0f) }
+    var from by remember { mutableIntStateOf(-1) }
+
+    fun indexOf(id: String?) = order.indexOfFirst { it.id == id }
+
+    // Moves the dragged song past the row under its middle, and scrolls when it nears an edge.
+    fun follow() {
+        val info = listState.layoutInfo
+        val cur = info.visibleItemsInfo.firstOrNull { it.key == dragId } ?: return
+        val mid = cur.offset + dragDy + cur.size / 2f
+        val edge = with(density) { 72.dp.toPx() }
+        val step = when {
+            mid > info.viewportEndOffset - edge -> 18f
+            mid < info.viewportStartOffset + edge -> -18f
+            else -> 0f
         }
-        after()
-        item { Spacer(Modifier.height(Space.lg)) }
+        if (step != 0f) scope.launch { dragDy += listState.scrollBy(step) }
+        val target = info.visibleItemsInfo.firstOrNull { it.key != dragId && indexOf(it.key as? String) >= 0 && mid > it.offset && mid < it.offset + it.size }
+            ?: return
+        order.add(indexOf(target.key as String), order.removeAt(indexOf(dragId)))
+        dragDy += cur.offset - target.offset
+    }
+
+    fun drop() {
+        val id = dragId ?: return
+        dragId = null; dragDy = 0f
+        val p = playlist ?: return
+        val to = indexOf(id)
+        val start = from
+        if (to < 0 || to == start) return
+        val setId = p.page.setIds[id] ?: return
+        val before = order.getOrNull(to + 1)?.let { p.page.setIds[it.id] }
+        scope.launch {
+            runCatching { AppGraph.ytm.moveInPlaylist(p.page.id, setId, before) }
+                .onSuccess { p.onChanged(p.page.copy(songs = order.toList())) }
+                .onFailure {
+                    order.add(start.coerceAtMost(order.size - 1), order.removeAt(indexOf(id)))
+                    com.relentless.music.ui.components.SongMenu.notice(ctx.getString(R.string.edit_failed, it.message ?: ""))
+                }
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.weight(1f), state = listState) {
+            item(key = "header") { header() }
+            itemsIndexed(order, key = { i, s -> if (playlist != null) s.id else "$i:${s.id}" }) { i, song ->
+                val dragging = song.id == dragId
+                SongRow(
+                    song,
+                    onClick = { if (sel.active) sel.toggle(song.id) else AppGraph.player.play(order.toList(), i) },
+                    modifier = if (dragging) Modifier.zIndex(1f).graphicsLayer { translationY = dragDy; shadowElevation = 12f }.background(c.bg)
+                    else Modifier.animateItem(),
+                    download = downloads[song.id],
+                    playing = song.id == playing.song?.id,
+                    onLongClick = { sel.toggle(song.id) },
+                    selected = sel.state(song.id),
+                ) {
+                    if (playlist != null && !sel.active && playlist.page.setIds[song.id] != null) {
+                        Icon(
+                            painterResource(R.drawable.ic_drag_handle), stringResource(R.string.reorder), tint = c.inkMuted,
+                            modifier = Modifier.padding(start = Space.xs).size(28.dp).pointerInput(song.id) {
+                                detectDragGestures(
+                                    onDragStart = { dragId = song.id; dragDy = 0f; from = indexOf(song.id) },
+                                    onDragEnd = { drop() },
+                                    onDragCancel = { drop() },
+                                ) { change, amount -> change.consume(); dragDy += amount.y; follow() }
+                            },
+                        )
+                    }
+                }
+            }
+            after()
+            item { Spacer(Modifier.height(Space.lg)) }
+        }
+        val remove = playlist?.let { p ->
+            com.relentless.music.ui.components.SelectionAction(R.drawable.ic_delete, R.string.sel_remove_playlist) { picked ->
+                val pairs = picked.mapNotNull { s -> p.page.setIds[s.id]?.let { s.id to it } }
+                scope.launch {
+                    runCatching { AppGraph.ytm.removeFromPlaylist(p.page.id, pairs) }
+                        .onSuccess {
+                            val gone = pairs.map { it.first }.toSet()
+                            p.onChanged(p.page.copy(songs = order.filter { it.id !in gone }, setIds = p.page.setIds - gone))
+                            com.relentless.music.ui.components.SongMenu.notice(ctx.getString(R.string.removed_from_playlist))
+                        }
+                        .onFailure { com.relentless.music.ui.components.SongMenu.notice(ctx.getString(R.string.edit_failed, it.message ?: "")) }
+                }
+            }
+        }
+        com.relentless.music.ui.components.SelectionBar(sel, order, listOfNotNull(remove))
     }
 }
 

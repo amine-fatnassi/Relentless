@@ -11,6 +11,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -158,6 +163,7 @@ private fun AppShell() {
                     }
                 }
             }
+            UpdateBar()
             if (playing.song != null) MiniPlayer { playerOpen = true }
             TabBar(tabs, tab) { tab = it; stack.clear() }
         }
@@ -175,44 +181,75 @@ private fun AppShell() {
             PlayerScreen({ playerOpen = false }, overPlayer)
         }
         SongMenuSheet(overPlayer)
-        if (launched) UpdatePrompt()
     }
 }
 
-/** Offers a newer release from GitHub: Update downloads it (with progress) and opens Android's installer. */
+/**
+ * A newer release from GitHub, offered in a slim bar (not a popup): What's new shows its notes, Download fetches it
+ * (the bar shows the progress) and opens Android's installer; the cross hides it until the next start.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun UpdatePrompt() {
+private fun UpdateBar() {
     val release by AppGraph.updater.available.collectAsState()
     val progress by AppGraph.updater.progress.collectAsState()
-    val r = release ?: return
+    val r = release
+    val c = Rl.colors
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var failed by remember(r) { mutableStateOf(false) }
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = { if (progress == null) AppGraph.updater.dismiss() },
-        title = { androidx.compose.material3.Text(stringResource(R.string.update_title), style = Rl.type.title) },
-        text = {
-            androidx.compose.foundation.layout.Column {
-                androidx.compose.material3.Text(stringResource(R.string.update_body, r.version, AppGraph.updater.currentVersion), style = Rl.type.body)
-                val p = progress
-                if (p != null) {
-                    androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 12.dp))
-                    androidx.compose.material3.Text(stringResource(R.string.update_downloading), style = Rl.type.bodySm, color = Rl.colors.inkMuted)
-                    androidx.compose.material3.LinearProgressIndicator(progress = { p }, modifier = Modifier.padding(top = 8.dp).fillMaxWidth(), color = Rl.colors.greenDeep, trackColor = Rl.colors.surfaceAlt)
+    var info by remember { mutableStateOf(false) }
+    AnimatedVisibility(r != null, enter = androidx.compose.animation.expandVertically(), exit = androidx.compose.animation.shrinkVertically()) {
+        val rel = r ?: return@AnimatedVisibility
+        androidx.compose.foundation.layout.Column(
+            Modifier.padding(horizontal = 12.dp, vertical = 6.dp).fillMaxWidth()
+                .background(c.greenSoft, androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                .border(1.dp, c.greenBorder, androidx.compose.foundation.shape.RoundedCornerShape(14.dp)),
+        ) {
+            androidx.compose.foundation.layout.Row(
+                Modifier.padding(start = 12.dp).fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                androidx.compose.material3.Icon(painterResource(R.drawable.ic_update), null, tint = c.greenDeep, modifier = Modifier.size(20.dp))
+                androidx.compose.foundation.layout.Spacer(Modifier.size(8.dp))
+                androidx.compose.material3.Text(
+                    stringResource(if (failed) R.string.update_failed else R.string.update_bar, rel.version),
+                    style = Rl.type.bodySm, color = if (failed) c.red else c.ink, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                )
+                androidx.compose.material3.IconButton(onClick = { info = true }) {
+                    androidx.compose.material3.Icon(painterResource(R.drawable.ic_info), stringResource(R.string.update_info), tint = c.inkMuted, modifier = Modifier.size(20.dp))
                 }
-                if (failed) androidx.compose.material3.Text(stringResource(R.string.update_failed), style = Rl.type.bodySm, color = Rl.colors.red, modifier = Modifier.padding(top = 8.dp))
+                androidx.compose.material3.TextButton(enabled = progress == null, onClick = {
+                    failed = false
+                    scope.launch { runCatching { AppGraph.updater.install(rel) }.onFailure { failed = true } }
+                }) { androidx.compose.material3.Text(stringResource(R.string.update_download), style = Rl.type.label, color = c.greenDeep) }
+                androidx.compose.material3.IconButton(enabled = progress == null, onClick = AppGraph.updater::dismiss) {
+                    androidx.compose.material3.Icon(painterResource(R.drawable.ic_close), stringResource(R.string.update_later), tint = c.inkMuted, modifier = Modifier.size(18.dp))
+                }
             }
-        },
-        confirmButton = {
-            androidx.compose.material3.TextButton(enabled = progress == null, onClick = {
-                failed = false
-                scope.launch { runCatching { AppGraph.updater.install(r) }.onFailure { failed = true } }
-            }) { androidx.compose.material3.Text(stringResource(R.string.update_now)) }
-        },
-        dismissButton = {
-            androidx.compose.material3.TextButton(enabled = progress == null, onClick = AppGraph.updater::dismiss) {
-                androidx.compose.material3.Text(stringResource(R.string.update_later))
+            progress?.let { p ->
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { p }, color = c.greenDeep, trackColor = c.surfaceAlt,
+                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp).fillMaxWidth(),
+                )
             }
-        },
-        containerColor = Rl.colors.bg,
-    )
+        }
+        if (info) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { info = false }, containerColor = c.bg) {
+            androidx.compose.foundation.layout.Column(
+                Modifier.navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 20.dp)
+                    .verticalScroll(androidx.compose.foundation.rememberScrollState()),
+            ) {
+                androidx.compose.material3.Text(stringResource(R.string.update_whats_new_title, rel.version), style = Rl.type.title, color = c.ink)
+                androidx.compose.material3.Text(
+                    stringResource(R.string.update_body, rel.version, AppGraph.updater.currentVersion),
+                    style = Rl.type.bodySm, color = c.inkMuted, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
+                )
+                // GitHub's notes are Markdown: shown as plain text, without the marks.
+                androidx.compose.material3.Text(
+                    rel.notes.lines().joinToString("\n") { it.replace(Regex("^#+\\s*"), "").replace("**", "").replace(Regex("^(\\s*)[-*] "), "$1• ") }.trim(),
+                    style = Rl.type.body, color = c.ink,
+                )
+            }
+        }
+    }
 }

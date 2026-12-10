@@ -2,6 +2,8 @@ package com.relentless.music.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,38 +66,131 @@ import com.relentless.music.ui.theme.Space
 import kotlinx.coroutines.delay
 import com.relentless.music.data.local.matching
 
-/** Searches as you type (after a short pause), by kind: songs, videos, albums, artists, playlists. */
+/**
+ * Search like YouTube Music: with nothing typed, your recent searches and songs picked from what you listen to; while
+ * typing, past searches and YouTube's suggestions; on Search (or a suggestion), the results by kind.
+ */
 @Composable
 fun SearchScreen(nav: Nav) {
     var query by rememberSaveable { mutableStateOf("") }
+    var submitted by rememberSaveable { mutableStateOf("") }
     var settled by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(SearchFilter.SONGS) }
     val keyboard = LocalSoftwareKeyboardController.current
+    val online by AppGraph.network.online.collectAsState()
     LaunchedEffect(query) {
-        if (query.isBlank()) { settled = ""; return@LaunchedEffect }
-        delay(400)
+        if (query.isBlank()) { settled = ""; submitted = ""; return@LaunchedEffect }
+        delay(250)
         settled = query.trim()
+    }
+    fun submit(q: String) {
+        val t = q.trim()
+        if (t.isEmpty()) return
+        query = t; submitted = t; settled = t
+        AppGraph.searchHistory.add(t)
+        keyboard?.hide()
     }
     Column(Modifier.fillMaxSize()) {
         SectionHeader(
             stringResource(R.string.tab_search),
             modifier = Modifier.padding(start = Space.md, end = Space.md, top = Space.lg, bottom = Space.md), big = true,
         )
-        SearchField(query, { query = it }, onSubmit = { settled = query.trim(); keyboard?.hide() }, modifier = Modifier.padding(horizontal = Space.md))
-        val online by AppGraph.network.online.collectAsState()
+        SearchField(query, { query = it }, onSubmit = { submit(query) }, modifier = Modifier.padding(horizontal = Space.md))
+        val showResults = submitted.isNotBlank() && submitted == query.trim()
         // Offline there is only one kind of result (songs saved here), so no filters.
-        if (online) LazyRow(
+        if (online && showResults) LazyRow(
             contentPadding = PaddingValues(horizontal = Space.md, vertical = Space.sm),
             horizontalArrangement = Arrangement.spacedBy(Space.xs),
         ) {
             items(SearchFilter.entries) { f -> Chip(stringResource(f.label()), f == filter) { filter = f } }
+        } else Spacer(Modifier.height(Space.sm))
+        when {
+            !online -> OfflineResults(settled)
+            query.isBlank() -> StartPage(::submit, nav)
+            showResults -> Results(submitted, filter, nav)
+            else -> Suggestions(settled, ::submit) { query = it }
         }
-        if (!online) OfflineResults(settled)
-        else if (settled.isBlank()) {
-            EmptyState(R.drawable.ic_search, stringResource(R.string.search_empty_title), stringResource(R.string.search_empty_body))
-        } else {
-            Results(settled, filter, nav)
+    }
+}
+
+/** Nothing typed yet: recent searches, then songs like the ones you've been playing. */
+@Composable
+private fun StartPage(search: (String) -> Unit, nav: Nav) {
+    val history by AppGraph.searchHistory.items.collectAsState()
+    val seed = remember { AppGraph.history.recent(5).firstOrNull { !it.isLocal } }
+    val downloads by AppGraph.downloads.all.collectAsState()
+    val playing by AppGraph.player.state.collectAsState()
+    val recs = seed?.let { song ->
+        rememberLoad("search-recs:${song.id}") { AppGraph.ytm.next(song.id, playlistId = "RDAMVM${song.id}").songs.filter { it.id != song.id }.distinctBy { it.id }.take(12) }
+    }
+    val picks = (recs?.state as? Load.Ready<List<com.relentless.music.data.model.Song>>)?.value.orEmpty()
+    if (history.isEmpty() && seed == null) {
+        EmptyState(R.drawable.ic_search, stringResource(R.string.search_empty_title), stringResource(R.string.search_empty_body))
+        return
+    }
+    LazyColumn(Modifier.fillMaxSize()) {
+        if (history.isNotEmpty()) {
+            item(key = "h") {
+                Row(Modifier.fillMaxWidth().padding(start = Space.md, end = Space.xs), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.recent_searches), style = Rl.type.title, color = Rl.colors.ink, modifier = Modifier.weight(1f))
+                    androidx.compose.material3.TextButton(onClick = AppGraph.searchHistory::clear) {
+                        Text(stringResource(R.string.clear_all), style = Rl.type.label, color = Rl.colors.greenDeep)
+                    }
+                }
+            }
+            items(history.take(8), key = { "h:$it" }) { q ->
+                QueryRow(R.drawable.ic_history, q, { search(q) }) {
+                    IconButton(onClick = { AppGraph.searchHistory.remove(q) }) {
+                        Icon(painterResource(R.drawable.ic_close), stringResource(R.string.remove), tint = Rl.colors.inkMuted, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
         }
+        if (picks.isNotEmpty()) {
+            item(key = "r") {
+                SectionHeader(
+                    stringResource(R.string.recommended_for_you),
+                    modifier = Modifier.padding(start = Space.md, end = Space.md, top = Space.md, bottom = Space.xs),
+                )
+            }
+            items(picks, key = { "r:${it.id}" }) { song ->
+                SongRow(song, { AppGraph.player.playRadio(song) }, download = downloads[song.id], playing = song.id == playing.song?.id)
+            }
+        } else if (recs?.state == Load.Loading) item { SkeletonGroup { Column { repeat(4) { SongRowSkeleton() } } } }
+        item { Spacer(Modifier.height(Space.lg)) }
+    }
+}
+
+/** While typing: past searches that match first, then YouTube Music's suggestions. The arrow copies one into the box. */
+@Composable
+private fun Suggestions(typed: String, search: (String) -> Unit, fill: (String) -> Unit) {
+    val history by AppGraph.searchHistory.items.collectAsState()
+    val remote by androidx.compose.runtime.produceState(emptyList<String>(), typed) {
+        value = if (typed.isBlank()) emptyList() else runCatching { AppGraph.ytm.searchSuggestions(typed) }.getOrDefault(value)
+    }
+    val past = history.filter { it.contains(typed, ignoreCase = true) }.take(4)
+    val rest = remote.filter { r -> past.none { it.equals(r, ignoreCase = true) } }
+    LazyColumn(Modifier.fillMaxSize()) {
+        items(past, key = { "p:$it" }) { q -> QueryRow(R.drawable.ic_history, q, { search(q) }) { FillButton { fill(q) } } }
+        items(rest, key = { "s:$it" }) { q -> QueryRow(R.drawable.ic_search, q, { search(q) }) { FillButton { fill(q) } } }
+    }
+}
+
+@Composable
+private fun FillButton(onClick: () -> Unit) = IconButton(onClick = onClick) {
+    Icon(painterResource(R.drawable.ic_north_west), stringResource(R.string.fill_query), tint = Rl.colors.inkMuted, modifier = Modifier.size(20.dp))
+}
+
+@Composable
+private fun QueryRow(icon: Int, text: String, onClick: () -> Unit, trailing: @Composable () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onClick).padding(start = Space.md, end = Space.xxs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(icon), null, tint = Rl.colors.inkMuted, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(Space.md))
+        Text(text, style = Rl.type.body, color = Rl.colors.ink, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        trailing()
     }
 }
 

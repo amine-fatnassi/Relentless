@@ -26,6 +26,9 @@ class LoadVm<T>(private val fetch: suspend () -> T) : ViewModel() {
 
     init { reload() }
 
+    /** Swaps in a changed copy (after editing it), without fetching again. */
+    fun replace(value: T) { state = Load.Ready(value) }
+
     fun reload() {
         state = Load.Loading
         viewModelScope.launch {

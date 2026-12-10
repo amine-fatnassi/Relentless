@@ -92,7 +92,7 @@ fun SongMenuSheet(nav: Nav) {
             }
             HorizontalDivider(Modifier.padding(vertical = Space.xs), color = c.borderSubtle)
             if (picking) {
-                PlaylistPicker(s) { close() }
+                PlaylistPicker(listOf(s.id)) { close() }
                 return@Column
             }
             MenuRow(R.drawable.ic_queue_next, R.string.play_next) { act(R.string.playing_next) { AppGraph.player.playNext(s) } }
@@ -122,9 +122,9 @@ private fun MenuRow(icon: Int, label: Int, onClick: () -> Unit) {
     }
 }
 
-/** The channel's own playlists; tapping one adds the song to it. */
+/** The channel's own playlists; tapping one adds the songs to it. */
 @Composable
-private fun PlaylistPicker(song: Song, done: () -> Unit) {
+internal fun PlaylistPicker(songIds: List<String>, done: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val load = rememberLoad("own-playlists") {
@@ -143,7 +143,7 @@ private fun PlaylistPicker(song: Song, done: () -> Unit) {
             items(st.value, key = { it.id }) { p ->
                 ItemRow(p) {
                     scope.launch {
-                        val r = runCatching { AppGraph.ytm.addToPlaylist(p.id, listOf(song.id)) }
+                        val r = runCatching { AppGraph.ytm.addToPlaylist(p.id, songIds) }
                         SongMenu.notice(
                             r.fold({ ctx.getString(R.string.added_to_playlist, p.title) }, { ctx.getString(R.string.add_failed, it.message ?: "") }),
                         )

@@ -58,6 +58,7 @@ object AppGraph {
     val settings by lazy { com.relentless.music.data.settings.SettingsStore(app) }
     val network by lazy { com.relentless.music.data.NetworkState(app) }
     val history by lazy { com.relentless.music.data.history.History(File(app.filesDir, "history.jsonl")) }
+    val searchHistory by lazy { com.relentless.music.data.local.SearchHistory(app) }
     val saved by lazy { com.relentless.music.data.library.SavedCollections(app) }
     val innerTube by lazy { InnerTube(http, accounts) }
     val ytm by lazy { YouTubeMusic(innerTube) }

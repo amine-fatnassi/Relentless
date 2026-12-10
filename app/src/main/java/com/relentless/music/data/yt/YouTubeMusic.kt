@@ -105,6 +105,7 @@ class YouTubeMusic(private val api: InnerTube) {
         val header = editable?.findFirst("musicResponsiveHeaderRenderer") ?: res.findFirst("musicResponsiveHeaderRenderer") ?: res.findFirst("musicDetailHeaderRenderer")
         val shelf = res.findFirst("musicPlaylistShelfRenderer") ?: res.findFirst("musicShelfRenderer")
         val songs = songsIn(shelf).toMutableList()
+        val setIds = setIdsIn(shelf).toMutableMap()
         var token = Parser.continuation(shelf) ?: nextToken(res)
         var pages = 1
         while (token != null && pages < maxPages) {
@@ -112,6 +113,7 @@ class YouTubeMusic(private val api: InnerTube) {
             val got = songsIn(more)
             if (got.isEmpty()) break
             songs += got
+            setIds += setIdsIn(more)
             token = nextToken(more)
             pages++
         }
@@ -124,7 +126,39 @@ class YouTubeMusic(private val api: InnerTube) {
             songs = songs.distinctBy { it.id },
             playlistId = id,
             owned = editable != null && api.signedIn,
+            setIds = setIds,
         )
+    }
+
+    private fun setIdsIn(root: JsonElement?): Map<String, String> =
+        root.findAll("musicResponsiveListItemRenderer").mapNotNull { r ->
+            val v = r.str("playlistItemData", "videoId") ?: return@mapNotNull null
+            val set = r.str("playlistItemData", "playlistSetVideoId") ?: return@mapNotNull null
+            v to set
+        }.toMap()
+
+    /** Moves an entry of an owned playlist to just before [beforeSetId], or to the end when that's null. */
+    suspend fun moveInPlaylist(playlistId: String, setId: String, beforeSetId: String?) = editPlaylist(playlistId) {
+        addJsonObject {
+            put("action", "ACTION_MOVE_VIDEO_BEFORE"); put("setVideoId", setId)
+            beforeSetId?.let { put("movedSetVideoIdSuccessor", it) }
+        }
+    }
+
+    /** Takes songs out of an owned playlist: (song id, entry id) pairs. */
+    suspend fun removeFromPlaylist(playlistId: String, entries: List<Pair<String, String>>) = editPlaylist(playlistId) {
+        entries.forEach { (videoId, setId) ->
+            addJsonObject { put("action", "ACTION_REMOVE_VIDEO"); put("setVideoId", setId); put("removedVideoId", videoId) }
+        }
+    }
+
+    private suspend fun editPlaylist(playlistId: String, actions: kotlinx.serialization.json.JsonArrayBuilder.() -> Unit) {
+        val res = api.post("browse/edit_playlist", buildJsonObject {
+            put("playlistId", playlistId.removePrefix("VL"))
+            putJsonArray("actions", actions)
+        })
+        val status = res.str("status")
+        if (status != null && status != "STATUS_SUCCEEDED") throw java.io.IOException("YouTube Music didn't save the change")
     }
 
     /** Songs like a playlist's (its radio), without the ones already in it. */

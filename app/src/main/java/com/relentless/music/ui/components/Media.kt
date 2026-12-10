@@ -84,6 +84,8 @@ fun SongRow(
     download: DownloadEntry? = null,
     playing: Boolean = false,
     onLongClick: (() -> Unit)? = null,
+    /** Null outside selection; in it, whether this row is picked (a check circle replaces nothing, it leads the row). */
+    selected: Boolean? = null,
     trailing: @Composable (() -> Unit)? = null,
 ) {
     val c = Rl.colors
@@ -91,10 +93,17 @@ fun SongRow(
         modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
+            .background(if (selected == true) c.greenSoft else androidx.compose.ui.graphics.Color.Transparent)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick ?: { SongMenu.open(song) })
             .padding(horizontal = Space.md, vertical = Space.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (selected != null) {
+            Icon(
+                painterResource(if (selected) R.drawable.ic_check_circle else R.drawable.ic_circle), null,
+                tint = if (selected) c.greenDeep else c.inkMuted, modifier = Modifier.padding(end = Space.sm).size(22.dp),
+            )
+        }
         Box(contentAlignment = Alignment.Center) {
             Artwork(song.thumbnail, 48.dp)
             if (playing) PlayingBars()

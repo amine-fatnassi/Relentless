@@ -70,6 +70,8 @@ data class CollectionPage(
     val playlistId: String? = null,
     /** The signed-in channel's own playlist: songs can be added to it. */
     val owned: Boolean = false,
+    /** A playlist's entry ids by song: what YouTube needs to move or remove that song (playlists only). */
+    val setIds: Map<String, String> = emptyMap(),
 )
 
 /** An artist page: their top songs and the shelves under them (albums, singles, videos…). */

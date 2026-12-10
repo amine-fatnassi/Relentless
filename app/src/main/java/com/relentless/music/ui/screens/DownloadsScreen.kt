@@ -152,11 +152,18 @@ private fun DeviceSongs(query: String) {
     val shown = list.matching(query)
     if (list.isEmpty()) { Text(stringResource(R.string.device_empty), style = Rl.type.body, color = Rl.colors.inkMuted, modifier = Modifier.padding(Space.md)); return }
     PlayButtons(shown)
-    LazyColumn(Modifier.fillMaxSize()) {
-        items(shown, key = { it.id }) { s ->
-            SongRow(s, onClick = { AppGraph.player.play(shown, shown.indexOf(s)) }, playing = s.id == playing.song?.id)
+    val sel = com.relentless.music.ui.components.rememberSelection()
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.weight(1f)) {
+            items(shown, key = { it.id }) { s ->
+                SongRow(
+                    s, onClick = { if (sel.active) sel.toggle(s.id) else AppGraph.player.play(shown, shown.indexOf(s)) },
+                    playing = s.id == playing.song?.id, onLongClick = { sel.toggle(s.id) }, selected = sel.state(s.id),
+                )
+            }
+            item { Spacer(Modifier.height(Space.lg)) }
         }
-        item { Spacer(Modifier.height(Space.lg)) }
+        com.relentless.music.ui.components.SelectionBar(sel, shown)
     }
 }
 
@@ -192,25 +199,36 @@ private fun PlayButtons(songs: List<Song>) {
 @Composable
 private fun SongList(entries: List<DownloadEntry>, done: List<Song>) {
     val playing by AppGraph.player.state.collectAsState()
-    LazyColumn(Modifier.fillMaxSize()) {
-        items(entries, key = { it.song.id }) { e ->
-            SongRow(
-                e.song,
-                onClick = {
-                    when {
-                        e.done -> AppGraph.player.play(done, done.indexOf(e.song).coerceAtLeast(0))
-                        e.failed -> AppGraph.downloads.retry(e.song)
-                    }
-                },
-                download = e,
-                playing = e.song.id == playing.song?.id,
-            ) {
-                IconButton(onClick = { AppGraph.downloads.remove(e.song.id) }) {
-                    Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.remove_download), tint = Rl.colors.inkMuted)
-                }
+    val ctx = LocalContext.current
+    // Removing is done by picking songs (long-press), not a button on every row.
+    val sel = com.relentless.music.ui.components.rememberSelection()
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.weight(1f)) {
+            items(entries, key = { it.song.id }) { e ->
+                SongRow(
+                    e.song,
+                    onClick = {
+                        when {
+                            sel.active -> sel.toggle(e.song.id)
+                            e.done -> AppGraph.player.play(done, done.indexOf(e.song).coerceAtLeast(0))
+                            e.failed -> AppGraph.downloads.retry(e.song)
+                        }
+                    },
+                    download = e,
+                    playing = e.song.id == playing.song?.id,
+                    onLongClick = { sel.toggle(e.song.id) },
+                    selected = sel.state(e.song.id),
+                )
             }
+            item { Spacer(Modifier.height(Space.lg)) }
         }
-        item { Spacer(Modifier.height(Space.lg)) }
+        com.relentless.music.ui.components.SelectionBar(
+            sel, entries.map { it.song },
+            listOf(com.relentless.music.ui.components.SelectionAction(R.drawable.ic_delete, R.string.sel_remove_download) { picked ->
+                picked.forEach { AppGraph.downloads.remove(it.id) }
+                com.relentless.music.ui.components.SongMenu.notice(ctx.getString(R.string.removed_downloads))
+            }),
+        )
     }
 }
 

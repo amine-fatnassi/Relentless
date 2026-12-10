@@ -50,7 +50,11 @@
     - lyrics that scroll along with the song;
     - YouTube Music's related songs, mixes, albums and artists.
 - **Synced lyrics:** YouTube Music's own lyrics first, then [LRCLIB](https://lrclib.net), then plain text. Lyrics are cached on the phone.
-- **Long-press any song** for Play next, Add to queue, Start radio, Download, Add to playlist, Go to artist and Go to album.
+- **Search like YouTube Music**
+  - With nothing typed, it shows your recent searches and songs recommended from what you've been playing.
+  - While you type, matching past searches and YouTube's suggestions; the ↖ arrow copies one into the box. Search history stays on the phone.
+- **Pick several songs at once:** long-press a song in a playlist, album, artist page or Downloads, tap more, then Play next, Queue, Download, Add to playlist or Remove them together. With one song picked, *More* opens its full menu (Start radio, Go to artist, …).
+- **Edit your own playlists:** drag the ≡ handle to reorder songs, or pick songs and *Remove* them. Changes are saved to YouTube Music.
 
 ### 📻 Smarter radio
 Radio starts from YouTube's own radio for the song (`RDAMVM…`). Relentless then reshapes it using your own listening history, all kept on the phone:
@@ -73,8 +77,8 @@ Each of these can be switched off in Settings.
 - **Offline search:** with no connection, the Search tab looks through your downloads and phone music instead.
 
 ### 🔄 Updates
-- Relentless **checks this repository's releases** each time it starts. When there's a newer version, it offers to update.
-- *Update* downloads the new APK and opens Android's installer. Your sign-in, settings, history and downloads are kept, because it's the same app signed with the same key.
+- Relentless **checks this repository's releases** each time it starts. When there's a newer version, a slim bar appears above the player (no popup): ⓘ shows what's new, ✕ hides it until next time.
+- *Download* downloads the new APK and opens Android's installer. Your sign-in, settings, history and downloads are kept, because it's the same app signed with the same key.
 - You can also check for updates from Settings.
 - Version 1.0.0 doesn't have the updater yet, so if you're on it, install 1.1.0 by hand once. Updates are automatic from then on.
 
