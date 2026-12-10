@@ -1,0 +1,65 @@
+package com.relentless.music.data.settings
+
+import android.app.UiModeManager
+import android.content.Context
+import android.os.Build
+import androidx.core.content.edit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+
+enum class ThemeMode { SYSTEM, LIGHT, DARK }
+
+data class Prefs(
+    val theme: ThemeMode = ThemeMode.SYSTEM,
+    /** Lowest-bitrate audio, for mobile data. */
+    val dataSaver: Boolean = false,
+    /** Radio leaves out songs heard in the last few hours and spreads artists out (see [com.relentless.music.data.history.Radio]). */
+    val freshRadio: Boolean = true,
+    /** Your own often-played-together songs mixed into radios. */
+    val ownInRadio: Boolean = true,
+    /** Plays are remembered for Recently played, Stats and radio. */
+    val keepHistory: Boolean = true,
+    /** Losing the connection opens Downloads. */
+    val offlineToDownloads: Boolean = true,
+)
+
+class SettingsStore(private val context: Context) {
+    private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val _state = MutableStateFlow(read())
+    val state: StateFlow<Prefs> = _state
+    val current: Prefs get() = _state.value
+
+    private fun read() = Prefs(
+        theme = runCatching { ThemeMode.valueOf(prefs.getString("theme", null)!!) }.getOrDefault(ThemeMode.SYSTEM),
+        dataSaver = prefs.getBoolean("dataSaver", false),
+        freshRadio = prefs.getBoolean("freshRadio", true),
+        ownInRadio = prefs.getBoolean("ownInRadio", true),
+        keepHistory = prefs.getBoolean("keepHistory", true),
+        offlineToDownloads = prefs.getBoolean("offlineToDownloads", true),
+    )
+
+    fun update(change: (Prefs) -> Prefs) {
+        val p = change(_state.value)
+        prefs.edit {
+            putString("theme", p.theme.name); putBoolean("dataSaver", p.dataSaver); putBoolean("freshRadio", p.freshRadio)
+            putBoolean("ownInRadio", p.ownInRadio); putBoolean("keepHistory", p.keepHistory); putBoolean("offlineToDownloads", p.offlineToDownloads)
+        }
+        val themeChanged = p.theme != _state.value.theme
+        _state.value = p
+        if (themeChanged) applyTheme()
+    }
+
+    /**
+     * On Android 12+ the system is told too, so the launch screen and system bars follow the app's choice rather than
+     * the phone's (it remembers it across launches). Older versions follow it inside the app only.
+     */
+    fun applyTheme() {
+        if (Build.VERSION.SDK_INT < 31) return
+        val mode = when (current.theme) {
+            ThemeMode.SYSTEM -> UiModeManager.MODE_NIGHT_AUTO
+            ThemeMode.LIGHT -> UiModeManager.MODE_NIGHT_NO
+            ThemeMode.DARK -> UiModeManager.MODE_NIGHT_YES
+        }
+        context.getSystemService(UiModeManager::class.java)?.setApplicationNightMode(mode)
+    }
+}

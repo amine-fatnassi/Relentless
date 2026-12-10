@@ -1,0 +1,247 @@
+package com.relentless.music.ui.screens
+
+import android.text.format.Formatter
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import com.relentless.music.data.local.matching
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.relentless.music.AppGraph
+import com.relentless.music.R
+import com.relentless.music.data.model.Song
+import com.relentless.music.download.DownloadEntry
+import com.relentless.music.ui.Nav
+import com.relentless.music.ui.Route
+import com.relentless.music.ui.components.Artwork
+import com.relentless.music.ui.components.Chip
+import com.relentless.music.ui.components.EmptyState
+import com.relentless.music.ui.components.PrimaryButton
+import com.relentless.music.ui.components.SecondaryButton
+import com.relentless.music.ui.components.SectionHeader
+import com.relentless.music.ui.components.SongRow
+import com.relentless.music.ui.components.TopBar
+import com.relentless.music.ui.theme.Radius
+import com.relentless.music.ui.theme.Rl
+import com.relentless.music.ui.theme.Space
+
+/** A group of downloaded songs: a saved playlist or album, or all of one artist's. */
+data class DownloadGroup(val key: String, val title: String, val subtitle: String, val cover: String?, val songs: List<Song>, val round: Boolean = false)
+
+/** The downloads grouped three ways, from the songs actually saved (so all of it works offline). */
+private fun groups(kind: String, done: List<Song>, entries: Map<String, DownloadEntry>): List<DownloadGroup> = when (kind) {
+    "playlist", "album" -> {
+        val album = kind == "album"
+        val saved = AppGraph.saved.all.value.filter { it.album == album }.mapNotNull { c ->
+            val songs = c.songIds.mapNotNull { id -> entries[id]?.takeIf { it.done }?.song }
+            if (songs.isEmpty()) null else DownloadGroup("$kind:${c.id}", c.title, c.subtitle, c.thumbnail, songs)
+        }
+        if (!album) saved else {
+            // Albums also from single songs saved on their own: every album with at least one song here.
+            val have = saved.map { it.key }.toSet()
+            saved + done.filter { it.album != null }.groupBy { it.album!!.id ?: it.album.title }
+                .filter { (k, _) -> "album:$k" !in have }
+                .map { (k, songs) -> DownloadGroup("album:$k", songs.first().album!!.title, songs.first().artistText, songs.first().thumbnail, songs) }
+        }
+    }
+    else -> done.filter { it.artists.isNotEmpty() }.groupBy { it.artists.first().let { a -> a.id ?: a.name } }
+        .map { (k, songs) -> DownloadGroup("artist:$k", songs.first().artists.first().name, "", songs.first().thumbnail, songs, round = true) }
+        .sortedByDescending { it.songs.size }
+}
+
+private val sections = listOf(R.string.downloads_songs, R.string.downloads_device, R.string.downloads_playlists, R.string.downloads_albums, R.string.downloads_artists)
+private val kinds = listOf("songs", "device", "playlist", "album", "artist")
+
+/**
+ * Everything saved for offline, as songs or grouped by playlist, album and artist, plus the music files on the phone.
+ * The search bar narrows whichever list is shown. Failed downloads retry on tap.
+ */
+@Composable
+fun DownloadsScreen(nav: Nav) {
+    val all by AppGraph.downloads.all.collectAsState()
+    val online by AppGraph.network.online.collectAsState()
+    AppGraph.saved.all.collectAsState().value // regroup when a collection is saved
+    var section by rememberSaveable { mutableIntStateOf(0) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val entries = all.values.toList().asReversed()
+    val done = entries.filter { it.done }.map { it.song }
+    val shownEntries = if (query.isBlank()) entries else entries.filter { listOf(it.song).matching(query).isNotEmpty() }
+    val shownDone = shownEntries.filter { it.done }.map { it.song }
+    Column(Modifier.fillMaxSize()) {
+        SectionHeader(
+            stringResource(R.string.downloads_title),
+            pluralStringResource(R.plurals.downloads_count, done.size, done.size, Formatter.formatShortFileSize(LocalContext.current, entries.sumOf { it.bytes })),
+            Modifier.padding(start = Space.md, end = Space.md, top = Space.lg, bottom = Space.xs), big = true,
+        )
+        if (!online) OfflineBanner()
+        SearchField(query, { query = it }, onSubmit = {}, modifier = Modifier.padding(horizontal = Space.md, vertical = Space.xs), hint = R.string.downloads_search_hint)
+        LazyRow(contentPadding = PaddingValues(horizontal = Space.md, vertical = Space.sm), horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+            items(sections.size) { i -> Chip(stringResource(sections[i]), i == section) { section = i } }
+        }
+        when {
+            section == 1 -> DeviceSongs(query)
+            all.isEmpty() -> EmptyState(R.drawable.ic_download, stringResource(R.string.downloads_empty_title), stringResource(R.string.downloads_empty_body))
+            section == 0 -> {
+                PlayButtons(shownDone)
+                SongList(shownEntries, shownDone)
+            }
+            else -> {
+                val list = groups(kinds[section], done, all).filter { g -> g.title.contains(query.trim(), ignoreCase = true) || g.songs.matching(query).isNotEmpty() }
+                if (list.isEmpty()) Text(stringResource(R.string.library_nothing), style = Rl.type.body, color = Rl.colors.inkMuted, modifier = Modifier.padding(Space.md))
+                else LazyColumn(Modifier.fillMaxSize()) {
+                    items(list, key = { it.key }) { g -> GroupRow(g) { nav.open(Route.Downloaded(g.key)) } }
+                    item { Spacer(Modifier.height(Space.lg)) }
+                }
+            }
+        }
+    }
+}
+
+/** The phone's own music files: asks to read them first, then lists them (searchable, playable offline). */
+@Composable
+private fun DeviceSongs(query: String) {
+    val local = AppGraph.local
+    val songs by local.songs.collectAsState()
+    val playing by AppGraph.player.state.collectAsState()
+    var allowed by remember { mutableStateOf(local.allowed()) }
+    val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { allowed = it }
+    LaunchedEffect(allowed) { if (allowed) local.refresh() }
+    if (!allowed) {
+        EmptyState(
+            R.drawable.ic_phone, stringResource(R.string.device_permission_title), stringResource(R.string.device_permission_body),
+            action = stringResource(R.string.device_permission_allow), onAction = { ask.launch(local.permission) },
+        )
+        return
+    }
+    val list = songs ?: return
+    val shown = list.matching(query)
+    if (list.isEmpty()) { Text(stringResource(R.string.device_empty), style = Rl.type.body, color = Rl.colors.inkMuted, modifier = Modifier.padding(Space.md)); return }
+    PlayButtons(shown)
+    LazyColumn(Modifier.fillMaxSize()) {
+        items(shown, key = { it.id }) { s ->
+            SongRow(s, onClick = { AppGraph.player.play(shown, shown.indexOf(s)) }, playing = s.id == playing.song?.id)
+        }
+        item { Spacer(Modifier.height(Space.lg)) }
+    }
+}
+
+/** One downloaded playlist, album or artist, its songs only from what's saved. */
+@Composable
+fun DownloadedGroupScreen(key: String, nav: Nav) {
+    val all by AppGraph.downloads.all.collectAsState()
+    val done = all.values.filter { it.done }.map { it.song }
+    val g = groups(key.substringBefore(':'), done, all).firstOrNull { it.key == key }
+    Column(Modifier.fillMaxSize()) {
+        TopBar(g?.title.orEmpty(), nav.back)
+        if (g == null) return
+        Column(Modifier.fillMaxWidth().padding(Space.md), horizontalAlignment = Alignment.CenterHorizontally) {
+            Artwork(g.cover, 160.dp, shape = if (g.round) CircleShape else RoundedCornerShape(Radius.md), px = 544)
+            Spacer(Modifier.height(Space.sm))
+            Text(g.title, style = Rl.type.headline, color = Rl.colors.ink)
+            Text(pluralStringResource(R.plurals.songs_count, g.songs.size, g.songs.size), style = Rl.type.bodySm, color = Rl.colors.inkMuted)
+        }
+        PlayButtons(g.songs)
+        SongList(g.songs.mapNotNull { all[it.id] }, g.songs)
+    }
+}
+
+@Composable
+private fun PlayButtons(songs: List<Song>) {
+    if (songs.isEmpty()) return
+    Row(Modifier.padding(horizontal = Space.md, vertical = Space.xs), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+        PrimaryButton(stringResource(R.string.play), { AppGraph.player.play(songs) })
+        SecondaryButton(stringResource(R.string.shuffle), { AppGraph.player.play(songs.shuffled()) })
+    }
+}
+
+@Composable
+private fun SongList(entries: List<DownloadEntry>, done: List<Song>) {
+    val playing by AppGraph.player.state.collectAsState()
+    LazyColumn(Modifier.fillMaxSize()) {
+        items(entries, key = { it.song.id }) { e ->
+            SongRow(
+                e.song,
+                onClick = {
+                    when {
+                        e.done -> AppGraph.player.play(done, done.indexOf(e.song).coerceAtLeast(0))
+                        e.failed -> AppGraph.downloads.retry(e.song)
+                    }
+                },
+                download = e,
+                playing = e.song.id == playing.song?.id,
+            ) {
+                IconButton(onClick = { AppGraph.downloads.remove(e.song.id) }) {
+                    Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.remove_download), tint = Rl.colors.inkMuted)
+                }
+            }
+        }
+        item { Spacer(Modifier.height(Space.lg)) }
+    }
+}
+
+@Composable
+private fun GroupRow(g: DownloadGroup, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 72.dp).clickable(onClick = onClick).padding(horizontal = Space.md, vertical = Space.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Artwork(g.cover, 56.dp, shape = if (g.round) CircleShape else RoundedCornerShape(Radius.sm))
+        Spacer(Modifier.width(Space.sm))
+        Column(Modifier.weight(1f)) {
+            Text(g.title, style = Rl.type.titleSm, color = Rl.colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                listOf(g.subtitle, pluralStringResource(R.plurals.songs_count, g.songs.size, g.songs.size)).filter { it.isNotBlank() }.joinToString(" · "),
+                style = Rl.type.bodySm, color = Rl.colors.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(painterResource(R.drawable.ic_chevron), null, tint = Rl.colors.inkMuted)
+    }
+}
+
+/** Shown over downloads while there's no connection. */
+@Composable
+fun OfflineBanner(text: Int = R.string.offline_page) {
+    val c = Rl.colors
+    Row(
+        Modifier.padding(horizontal = Space.md, vertical = Space.xs).fillMaxWidth().background(c.sunSoft, RoundedCornerShape(Radius.ctl)).padding(Space.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(R.drawable.ic_offline), null, tint = c.sunText, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(Space.xs))
+        Text(stringResource(text), style = Rl.type.bodySm, color = c.sunText)
+    }
+}
