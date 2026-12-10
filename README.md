@@ -91,10 +91,6 @@ All computed on your phone from your play history:
 - **When you listen:** a 24-hour chart and your peak hour;
 - week, month, year and all-time ranges.
 
-### 🎨 Look and feel
-- An original **R-shaped play button** logo. While the app loads, it animates with a ring of equalizer bars, floating notes and the motto *"Music that never stops"*.
-- **Light, dark or follow the system.** Switching cross-fades every colour smoothly, without reloading the screen. Dark mode is a palette chosen on purpose, not an automatic invert.
-- Edge-to-edge layout, swipeable song columns on Home, and a *Recently played* row. Animations are toned down when the phone's *remove animations* setting is on.
 
 ### ⚙️ Settings
 Theme, data saver (smaller audio), fresh radio, your music in radio, open Downloads when offline, keep listening history, clear history, clear the play cache, switch channel, and sign out.
