@@ -76,7 +76,7 @@ data class CollectionPage(
 data class ArtistPage(val id: String, val name: String, val thumbnail: String?, val songs: List<Song>, val shelves: List<Shelf>)
 
 /** What the "next" endpoint gives for a song: the queue (radio) and where its lyrics live. */
-data class NextResult(val songs: List<Song>, val continuation: String?, val lyricsBrowseId: String?)
+data class NextResult(val songs: List<Song>, val continuation: String?, val lyricsBrowseId: String?, val relatedId: String? = null)
 
 data class AccountInfo(val name: String, val email: String?, val avatar: String?)
 

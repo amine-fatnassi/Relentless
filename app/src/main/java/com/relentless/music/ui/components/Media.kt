@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import com.relentless.music.AppGraph
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -140,12 +142,46 @@ fun DownloadMark(d: DownloadEntry?) {
     }
 }
 
+/** The saved ("Download all") playlist or album with this id, if any: playlist ids match with or without "VL". */
+@Composable
+fun savedCollection(id: String): com.relentless.music.data.library.SavedCollection? {
+    val saved by AppGraph.saved.all.collectAsState()
+    val key = id.removePrefix("VL")
+    return saved.firstOrNull { it.id.removePrefix("VL") == key }
+}
+
+/**
+ * A downloaded playlist or album's state, for its row or card: a ring filling up while its songs download, a check
+ * once all are saved, nothing if it was never downloaded.
+ */
+@Composable
+fun CollectionMark(id: String, modifier: Modifier = Modifier) {
+    val c = Rl.colors
+    val saved = savedCollection(id) ?: return
+    AppGraph.downloads.all.collectAsState().value // follow progress
+    val (done, frac) = AppGraph.downloads.progressOf(saved.songIds) ?: return
+    if (done >= saved.songIds.size) {
+        Icon(painterResource(R.drawable.ic_check), stringResource(R.string.downloaded), tint = c.greenDeep, modifier = modifier.size(18.dp))
+    } else {
+        CircularProgressIndicator(
+            progress = { frac }, modifier = modifier.size(18.dp), color = c.greenDeep, trackColor = c.surfaceAlt, strokeWidth = 2.dp,
+        )
+    }
+}
+
 /** An album, playlist, mix or artist card for shelves (artists round, the rest radius 18). */
 @Composable
 fun ItemCard(item: BrowseItem, onClick: () -> Unit, width: Dp = 140.dp) {
     val round = item is ArtistItem
     Column(Modifier.width(width).combinedClickable(onClick = onClick, onLongClick = (item as? SongItem)?.let { { SongMenu.open(it.song) } }), horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start) {
-        Artwork(item.thumbnail, width, shape = if (round) CircleShape else RoundedCornerShape(Radius.md), px = 360)
+        Box {
+            Artwork(item.thumbnail, width, shape = if (round) CircleShape else RoundedCornerShape(Radius.md), px = 360)
+            if (item is com.relentless.music.data.model.PlaylistItem || item is com.relentless.music.data.model.AlbumItem) {
+                Box(Modifier.align(Alignment.BottomEnd).padding(Space.xs).clip(CircleShape).background(Rl.colors.bg).padding(4.dp)) {
+                    CollectionMark(item.id)
+                }
+            }
+        }
         Spacer(Modifier.height(Space.xs))
         Text(item.title, style = Rl.type.titleSm, color = Rl.colors.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (item.subtitle.isNotBlank()) {
@@ -166,6 +202,9 @@ fun ItemRow(item: BrowseItem, onClick: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(item.title, style = Rl.type.titleSm, color = Rl.colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (item.subtitle.isNotBlank()) Text(item.subtitle, style = Rl.type.bodySm, color = Rl.colors.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (item is com.relentless.music.data.model.PlaylistItem || item is com.relentless.music.data.model.AlbumItem) {
+            CollectionMark(item.id, Modifier.padding(start = Space.xs))
         }
     }
 }

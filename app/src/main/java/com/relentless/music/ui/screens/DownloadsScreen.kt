@@ -67,8 +67,9 @@ private fun groups(kind: String, done: List<Song>, entries: Map<String, Download
     "playlist", "album" -> {
         val album = kind == "album"
         val saved = AppGraph.saved.all.value.filter { it.album == album }.mapNotNull { c ->
+            // Listed from the moment it's saved, even before its first song is done (its row shows the progress).
             val songs = c.songIds.mapNotNull { id -> entries[id]?.takeIf { it.done }?.song }
-            if (songs.isEmpty()) null else DownloadGroup("$kind:${c.id}", c.title, c.subtitle, c.thumbnail, songs)
+            if (c.songIds.none { it in entries }) null else DownloadGroup("$kind:${c.id}", c.title, c.subtitle, c.thumbnail, songs)
         }
         if (!album) saved else {
             // Albums also from single songs saved on their own: every album with at least one song here.
@@ -227,6 +228,9 @@ private fun GroupRow(g: DownloadGroup, onClick: () -> Unit) {
                 listOf(g.subtitle, pluralStringResource(R.plurals.songs_count, g.songs.size, g.songs.size)).filter { it.isNotBlank() }.joinToString(" · "),
                 style = Rl.type.bodySm, color = Rl.colors.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
+        }
+        if (g.key.startsWith("playlist:") || g.key.startsWith("album:")) {
+            com.relentless.music.ui.components.CollectionMark(g.key.substringAfter(':'), Modifier.padding(end = Space.xs))
         }
         Icon(painterResource(R.drawable.ic_chevron), null, tint = Rl.colors.inkMuted)
     }

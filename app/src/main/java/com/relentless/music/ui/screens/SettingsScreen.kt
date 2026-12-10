@@ -119,6 +119,14 @@ fun SettingsScreen(nav: Nav) {
                 }
             }
 
+            Section(R.string.settings_updates)
+            Action(R.drawable.ic_retry, stringResource(R.string.update_check), stringResource(R.string.update_version, AppGraph.updater.currentVersion)) {
+                scope.launch {
+                    // A newer one opens the update prompt; otherwise say so.
+                    if (AppGraph.updater.check() == null) SongMenu.notice(ctx.getString(R.string.update_none))
+                }
+            }
+
             Section(R.string.settings_about)
             val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull().orEmpty() }
             Text(stringResource(R.string.settings_version, version), style = Rl.type.body, color = Rl.colors.ink, modifier = Modifier.padding(horizontal = Space.md))

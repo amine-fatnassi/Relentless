@@ -90,4 +90,4 @@ val DarkColors = RelentlessColors(
     isDark = true,
 )
 
-val LocalRelentlessColors = staticCompositionLocalOf { LightColors }
+val LocalRelentlessColors = androidx.compose.runtime.compositionLocalOf { LightColors }

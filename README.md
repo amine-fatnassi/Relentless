@@ -25,13 +25,13 @@
 |:---:|:---:|:---:|:---:|
 | <img src="docs/screenshots/loading.png" width="200"> | <img src="docs/screenshots/home.png" width="200"> | <img src="docs/screenshots/player.png" width="200"> | <img src="docs/screenshots/lyrics.png" width="200"> |
 
-| Music video | Search | Album | Downloads |
+| Music video | Up next | Search | Album |
 |:---:|:---:|:---:|:---:|
-| <img src="docs/screenshots/video.png" width="200"> | <img src="docs/screenshots/search.png" width="200"> | <img src="docs/screenshots/album.png" width="200"> | <img src="docs/screenshots/downloads.png" width="200"> |
+| <img src="docs/screenshots/video.png" width="200"> | <img src="docs/screenshots/upnext.png" width="200"> | <img src="docs/screenshots/search.png" width="200"> | <img src="docs/screenshots/album.png" width="200"> |
 
-| Stats | Dark · Home | Dark · Player | Dark · Stats |
+| Downloads | Stats | Dark · Home | Dark · Player |
 |:---:|:---:|:---:|:---:|
-| <img src="docs/screenshots/stats.png" width="200"> | <img src="docs/screenshots/home-dark.png" width="200"> | <img src="docs/screenshots/player-dark.png" width="200"> | <img src="docs/screenshots/stats-dark.png" width="200"> |
+| <img src="docs/screenshots/downloads.png" width="200"> | <img src="docs/screenshots/stats.png" width="200"> | <img src="docs/screenshots/home-dark.png" width="200"> | <img src="docs/screenshots/player-dark.png" width="200"> |
 
 ---
 
@@ -40,13 +40,15 @@
 ### 🎵 Listening
 - **The whole YouTube Music catalogue:** songs, albums, artists, playlists, mixes and music videos.
 - **Background playback**, with media notification and lock-screen controls (Media3 `MediaSessionService`).
-- **Player**
+- **Player, laid out like YouTube Music**
+  - A **Song / Video** switch at the top. The cover and the music video share the same square; the video plays muted, kept in step with the audio.
+  - **Swipe the cover sideways** to skip to the next or previous song.
   - A slim progress bar you can tap or drag; the handle grows and the time follows your finger.
   - A single **play-order button** that cycles through *in order → shuffle → repeat all → repeat one*.
-  - **Cover · Video · Lyrics** tabs:
-    - the cover shows first;
-    - **Video** plays the song's music video, muted and kept in step with the audio;
-    - **Lyrics** scroll along with the song.
+  - **Up next · Lyrics · Related** at the bottom. Swipe them up (or tap one) to see:
+    - the queue or mix that's playing; tap any song to jump to it;
+    - lyrics that scroll along with the song;
+    - YouTube Music's related songs, mixes, albums and artists.
 - **Synced lyrics:** YouTube Music's own lyrics first, then [LRCLIB](https://lrclib.net), then plain text. Lyrics are cached on the phone.
 - **Long-press any song** for Play next, Add to queue, Start radio, Download, Add to playlist, Go to artist and Go to album.
 
@@ -61,6 +63,8 @@ Each of these can be switched off in Settings.
 
 ### ⬇️ Offline
 - **Downloads** for single songs, or *Download all* for a whole album or playlist. Downloads are fetched in 1 MB range pieces, which gets around googlevideo's throttling.
+  - **Songs already saved are never downloaded twice.** A playlist that shares songs with one you downloaded before only fetches the new ones.
+  - A playlist or album that's downloading shows a **progress ring** on its row and card everywhere, and a check once it's all saved.
 - **Offline is detected automatically.** When the connection drops, the app takes you to Downloads.
 - **Downloads tab**
   - A search bar at the top filters the songs and groups.
@@ -68,9 +72,15 @@ Each of these can be switched off in Settings.
   - **Music files on your phone** appear under *On this device*. They're read from the system media library and play straight from the file.
 - **Offline search:** with no connection, the Search tab looks through your downloads and phone music instead.
 
+### 🔄 Updates
+- Relentless **checks this repository's releases** each time it starts. When there's a newer version, it offers to update.
+- *Update* downloads the new APK and opens Android's installer. Your sign-in, settings, history and downloads are kept, because it's the same app signed with the same key.
+- You can also check for updates from Settings.
+- Version 1.0.0 doesn't have the updater yet, so if you're on it, install 1.1.0 by hand once. Updates are automatic from then on.
+
 ### 👤 Your account
 - **Sign in to YouTube Music** inside the app, then pick which **channel / brand account** to use.
-- Your **library, playlists, liked music and listening history** come from your account.
+- Your **library, playlists, liked music and listening history** come from your account. Library opens on your playlists.
 - **Playlist suggestions:** your own playlists show related songs that you can add with one tap.
 - **Sign out everywhere:** this also clears the cookies, storage and cache of the sign-in page inside the app.
 
@@ -83,7 +93,7 @@ All computed on your phone from your play history:
 
 ### 🎨 Look and feel
 - An original **R-shaped play button** logo. While the app loads, it animates with a ring of equalizer bars, floating notes and the motto *"Music that never stops"*.
-- **Light, dark or follow the system.** Dark mode is a palette chosen on purpose, not an automatic invert.
+- **Light, dark or follow the system.** Switching cross-fades every colour smoothly, without reloading the screen. Dark mode is a palette chosen on purpose, not an automatic invert.
 - Edge-to-edge layout, swipeable song columns on Home, and a *Recently played* row. Animations are toned down when the phone's *remove animations* setting is on.
 
 ### ⚙️ Settings

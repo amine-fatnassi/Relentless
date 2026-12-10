@@ -104,4 +104,5 @@ object AppGraph {
     val downloads by lazy { Downloads(app) }
     val player by lazy { PlayerConnection(app) }
     val local by lazy { com.relentless.music.data.local.LocalMusic(app) }
+    val updater by lazy { com.relentless.music.update.Updater(app) }
 }

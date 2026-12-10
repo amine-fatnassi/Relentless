@@ -45,6 +45,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.unit.dp
 import com.relentless.music.ui.components.TabBar
 import com.relentless.music.ui.components.TabItem
@@ -63,6 +64,7 @@ import com.relentless.music.ui.screens.SearchScreen
 import com.relentless.music.ui.theme.Motion
 import com.relentless.music.ui.theme.RelentlessTheme
 import com.relentless.music.ui.theme.Rl
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -116,6 +118,7 @@ private fun AppShell() {
     LaunchedEffect(online) {
         if (!online && AppGraph.settings.current.offlineToDownloads) { tab = 3; stack.clear() }
     }
+    LaunchedEffect(Unit) { AppGraph.updater.checkOnLaunch() }
     BackHandler(enabled = stack.isNotEmpty() && !playerOpen) { stack.removeLastOrNull() }
     BackHandler(enabled = playerOpen) { playerOpen = false }
 
@@ -159,6 +162,8 @@ private fun AppShell() {
             TabBar(tabs, tab) { tab = it; stack.clear() }
         }
         NoticeHost(Modifier.align(Alignment.BottomCenter).padding(bottom = 140.dp))
+        // Pages opened from over the player (its menu, Related) close it first.
+        val overPlayer = remember { Nav(open = { playerOpen = false; stack.add(it.encode()) }, back = {}) }
         var launched by rememberSaveable { mutableStateOf(false) }
         val homeReady by AppGraph.homeReady.collectAsState()
         if (!launched) LaunchLoader(ready = homeReady) { launched = true }
@@ -167,8 +172,47 @@ private fun AppShell() {
             enter = slideInVertically(tween(Motion.SLOW, easing = Motion.EaseOut)) { it },
             exit = slideOutVertically(tween(Motion.SLOW, easing = Motion.EaseOut)) { it },
         ) {
-            PlayerScreen { playerOpen = false }
+            PlayerScreen({ playerOpen = false }, overPlayer)
         }
-        SongMenuSheet(Nav(open = { playerOpen = false; stack.add(it.encode()) }, back = {}))
+        SongMenuSheet(overPlayer)
+        if (launched) UpdatePrompt()
     }
+}
+
+/** Offers a newer release from GitHub: Update downloads it (with progress) and opens Android's installer. */
+@Composable
+private fun UpdatePrompt() {
+    val release by AppGraph.updater.available.collectAsState()
+    val progress by AppGraph.updater.progress.collectAsState()
+    val r = release ?: return
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var failed by remember(r) { mutableStateOf(false) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { if (progress == null) AppGraph.updater.dismiss() },
+        title = { androidx.compose.material3.Text(stringResource(R.string.update_title), style = Rl.type.title) },
+        text = {
+            androidx.compose.foundation.layout.Column {
+                androidx.compose.material3.Text(stringResource(R.string.update_body, r.version, AppGraph.updater.currentVersion), style = Rl.type.body)
+                val p = progress
+                if (p != null) {
+                    androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 12.dp))
+                    androidx.compose.material3.Text(stringResource(R.string.update_downloading), style = Rl.type.bodySm, color = Rl.colors.inkMuted)
+                    androidx.compose.material3.LinearProgressIndicator(progress = { p }, modifier = Modifier.padding(top = 8.dp).fillMaxWidth(), color = Rl.colors.greenDeep, trackColor = Rl.colors.surfaceAlt)
+                }
+                if (failed) androidx.compose.material3.Text(stringResource(R.string.update_failed), style = Rl.type.bodySm, color = Rl.colors.red, modifier = Modifier.padding(top = 8.dp))
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(enabled = progress == null, onClick = {
+                failed = false
+                scope.launch { runCatching { AppGraph.updater.install(r) }.onFailure { failed = true } }
+            }) { androidx.compose.material3.Text(stringResource(R.string.update_now)) }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(enabled = progress == null, onClick = AppGraph.updater::dismiss) {
+                androidx.compose.material3.Text(stringResource(R.string.update_later))
+            }
+        },
+        containerColor = Rl.colors.bg,
+    )
 }

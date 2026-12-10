@@ -1,5 +1,11 @@
 package com.relentless.music.ui.screens
 
+import androidx.compose.foundation.layout.width
+
+import androidx.compose.ui.draw.clip
+
+import androidx.compose.foundation.border
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -68,7 +74,7 @@ fun CollectionScreen(id: String, album: Boolean, nav: Nav) {
                     )
                 }
                 SongList(page.songs, after = { if (!album) suggestions(page) }) {
-                    PageHeader(page.thumbnail, page.title, saveAll, page.subtitle.let { sub ->
+                    PageHeader(page.thumbnail, page.title, if (album) id else page.id, saveAll, page.subtitle.let { sub ->
                         // Playlists already say how many songs they have; albums don't.
                         if (Regex("\\b${page.songs.size}\\b").containsMatchIn(sub)) sub
                         else listOf(sub, pluralStringResource(R.plurals.songs_count, page.songs.size, page.songs.size)).filter { it.isNotBlank() }.joinToString(" • ")
@@ -92,14 +98,14 @@ fun ArtistScreen(id: String, nav: Nav) {
                 val page = s.value
                 SongList(page.songs, after = {
                     items(page.shelves, key = { it.title }) { ShelfView(it, nav::item, downloads) }
-                }) { PageHeader(page.thumbnail, page.name, { page.songs.forEach(AppGraph.downloads::download) }, "", page.songs, round = true) }
+                }) { PageHeader(page.thumbnail, page.name, "", { page.songs.forEach(AppGraph.downloads::download) }, "", page.songs, round = true) }
             }
         }
     }
 }
 
 @Composable
-private fun PageHeader(cover: String?, title: String, downloadAll: () -> Unit, sub: String, songs: List<Song>, round: Boolean) {
+private fun PageHeader(cover: String?, title: String, savedId: String, downloadAll: () -> Unit, sub: String, songs: List<Song>, round: Boolean) {
     Column(Modifier.fillMaxWidth().padding(Space.md), horizontalAlignment = Alignment.CenterHorizontally) {
         Artwork(cover, 200.dp, shape = if (round) CircleShape else RoundedCornerShape(Radius.md), px = 544)
         Spacer(Modifier.height(Space.md))
@@ -112,7 +118,23 @@ private fun PageHeader(cover: String?, title: String, downloadAll: () -> Unit, s
             Spacer(Modifier.height(Space.md))
             Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                 PrimaryButton(stringResource(R.string.play), { AppGraph.player.play(songs) })
-                SecondaryButton(stringResource(R.string.download_all), downloadAll, icon = R.drawable.ic_download)
+                // Once downloading, the button follows it: songs done so far with a ring, then Downloaded.
+                val saved = com.relentless.music.ui.components.savedCollection(savedId)
+                AppGraph.downloads.all.collectAsState().value
+                val progress = saved?.let { AppGraph.downloads.progressOf(songs.map { s -> s.id }) }
+                val total = songs.count { !it.isLocal }
+                when {
+                    progress == null -> SecondaryButton(stringResource(R.string.download_all), downloadAll, icon = R.drawable.ic_download)
+                    progress.first >= total -> SecondaryButton(stringResource(R.string.downloaded), downloadAll, icon = R.drawable.ic_check)
+                    else -> Row(
+                        Modifier.clip(CircleShape).border(1.dp, Rl.colors.borderStrong, CircleShape).padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        com.relentless.music.ui.components.CollectionMark(savedId)
+                        Spacer(Modifier.width(Space.xs))
+                        Text(stringResource(R.string.downloading_of, progress.first, total), style = Rl.type.label, color = Rl.colors.ink)
+                    }
+                }
             }
         }
     }

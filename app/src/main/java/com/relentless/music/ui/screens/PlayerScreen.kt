@@ -4,6 +4,11 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.aspectRatio
@@ -137,83 +142,216 @@ private fun PlayPause(playing: Boolean, buffering: Boolean, big: Boolean) {
     }
 }
 
-/** Now playing: cover or lyrics, the song, a seek bar and the controls. */
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Now playing, laid out like YouTube Music: a Song / Video switch on top, the cover or the video in one square
+ * (swipe it sideways to change song), the song, the seek bar and the controls, and at the bottom Up next, Lyrics and
+ * Related, which slide up over the player (drag the tabs up, or tap one).
+ */
 @Composable
-fun PlayerScreen(onClose: () -> Unit) {
+fun PlayerScreen(onClose: () -> Unit, nav: com.relentless.music.ui.Nav) {
     val state by AppGraph.player.state.collectAsState()
     val song = state.song
     val c = Rl.colors
-    // 0 cover (always first), 1 the music video, 2 lyrics.
-    var view by rememberSaveable { mutableStateOf(0) }
+    var video by rememberSaveable { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableStateOf(0) }
     val downloads by AppGraph.downloads.all.collectAsState()
     val pos = rememberPosition()
-    Column(
-        Modifier.fillMaxSize().background(c.bg).clickable(enabled = false) {}.windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = Space.lg),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(Modifier.fillMaxWidth().height(64.dp), contentAlignment = Alignment.Center) {
-            IconButton(onClick = onClose, modifier = Modifier.align(Alignment.CenterStart)) {
-                Icon(painterResource(R.drawable.ic_collapse), stringResource(R.string.close), tint = c.ink)
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    BoxWithConstraints(Modifier.fillMaxSize().background(c.bg).clickable(enabled = false) {}) {
+        val full = constraints.maxHeight.toFloat()
+        // How far down the Up next / Lyrics / Related sheet is: [full] closed, 0 open.
+        val sheetY = remember { androidx.compose.animation.core.Animatable(full) }
+        fun settle(open: Boolean) = scope.launch { sheetY.animateTo(if (open) 0f else full, tween(Motion.SLOW, easing = Motion.EaseOut)) }
+        // Follows the finger; on release it opens or closes by the last direction moved (a flick), else by how far.
+        val dragModifier = Modifier.pointerInput(full) {
+            var lastDy = 0f
+            detectVerticalDragGestures(
+                onDragEnd = { settle(if (kotlin.math.abs(lastDy) > 4f) lastDy < 0 else sheetY.value < full / 2) },
+                onDragCancel = { settle(sheetY.value < full / 2) },
+            ) { change, dy ->
+                change.consume()
+                lastDy = dy
+                scope.launch { sheetY.snapTo((sheetY.value + dy).coerceIn(0f, full)) }
             }
-            ViewTabs(listOf(stringResource(R.string.show_cover), stringResource(R.string.show_video), stringResource(R.string.lyrics)), view) { view = it }
         }
-        if (song == null) return@Column
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            if (view == 2) LyricsView(song, pos)
-            else if (view == 1) VideoPane(song, state.isPlaying, minOf(maxWidth, maxHeight))
-            else Artwork(song.thumbnail, minOf(maxWidth, maxHeight), shape = RoundedCornerShape(Radius.lg), px = 720)
-        }
-        Spacer(Modifier.height(Space.lg))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(song.title, style = Rl.type.headline, color = c.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(state.error ?: song.artistText, style = Rl.type.body, color = if (state.error != null) c.red else c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            val d = downloads[song.id]
-            if (song.isLocal) Unit
-            else if (d == null || d.failed) {
-                IconButton(onClick = { AppGraph.downloads.download(song) }) {
-                    Icon(painterResource(R.drawable.ic_download), stringResource(R.string.download), tint = c.ink)
+        androidx.activity.compose.BackHandler(enabled = sheetY.targetValue < full) { settle(false) }
+
+        Column(
+            Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = Space.xs), contentAlignment = Alignment.Center) {
+                IconButton(onClick = onClose, modifier = Modifier.align(Alignment.CenterStart)) {
+                    Icon(painterResource(R.drawable.ic_collapse), stringResource(R.string.close), tint = c.ink)
                 }
-            } else Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { DownloadMark(d) }
+                SongVideoSwitch(video) { video = it }
+                if (song != null) IconButton(onClick = { com.relentless.music.ui.components.SongMenu.open(song) }, modifier = Modifier.align(Alignment.CenterEnd)) {
+                    Icon(painterResource(R.drawable.ic_more), stringResource(R.string.more), tint = c.ink)
+                }
+            }
+            if (song == null) return@Column
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = Space.lg), contentAlignment = Alignment.Center) {
+                // Cover and video share one square, as in YouTube Music.
+                val side = minOf(maxWidth, maxHeight)
+                SwipeSongs(side, state.hasNext) {
+                    if (video) VideoPane(song, state.isPlaying, side)
+                    else Artwork(song.thumbnail, side, shape = RoundedCornerShape(Radius.sm), px = 720)
+                }
+            }
+            Column(Modifier.fillMaxWidth().padding(horizontal = Space.lg)) {
+                Spacer(Modifier.height(Space.md))
+                Text(
+                    song.title, style = Rl.type.headline, color = c.ink, maxLines = 1,
+                    modifier = Modifier.fillMaxWidth().basicMarquee(),
+                )
+                Text(state.error ?: song.artistText, style = Rl.type.body, color = if (state.error != null) c.red else c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(Space.sm))
+                SeekBar(pos, state.durationMs)
+                Row(Modifier.fillMaxWidth().padding(vertical = Space.sm), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    ModeButton(state.mode)
+                    IconButton(onClick = AppGraph.player::previous, modifier = Modifier.size(56.dp)) {
+                        Icon(painterResource(R.drawable.ic_previous), stringResource(R.string.previous), tint = c.ink, modifier = Modifier.size(32.dp))
+                    }
+                    PlayPause(state.isPlaying, state.buffering, big = true)
+                    IconButton(onClick = AppGraph.player::next, enabled = state.hasNext, modifier = Modifier.size(56.dp)) {
+                        Icon(painterResource(R.drawable.ic_next), stringResource(R.string.next), tint = if (state.hasNext) c.ink else c.borderStrong, modifier = Modifier.size(32.dp))
+                    }
+                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        val d = downloads[song.id]
+                        if (song.isLocal) Unit
+                        else if (d == null || d.failed) IconButton(onClick = { AppGraph.downloads.download(song) }) {
+                            Icon(painterResource(R.drawable.ic_download), stringResource(R.string.download), tint = c.ink)
+                        } else DownloadMark(d)
+                    }
+                }
+            }
+            // The handle: drag it up, or tap a tab, for the sheet.
+            SheetTabs(tab, dragModifier, marked = false) { tab = it; settle(true) }
         }
-        Spacer(Modifier.height(Space.sm))
-        SeekBar(pos, state.durationMs)
-        Row(Modifier.fillMaxWidth().padding(vertical = Space.md), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            ModeButton(state.mode)
-            IconButton(onClick = AppGraph.player::previous, modifier = Modifier.size(56.dp)) {
-                Icon(painterResource(R.drawable.ic_previous), stringResource(R.string.previous), tint = c.ink, modifier = Modifier.size(32.dp))
-            }
-            PlayPause(state.isPlaying, state.buffering, big = true)
-            IconButton(onClick = AppGraph.player::next, enabled = state.hasNext, modifier = Modifier.size(56.dp)) {
-                Icon(painterResource(R.drawable.ic_next), stringResource(R.string.next), tint = if (state.hasNext) c.ink else c.borderStrong, modifier = Modifier.size(32.dp))
-            }
-            IconButton(onClick = { com.relentless.music.ui.components.SongMenu.open(song) }, modifier = Modifier.size(48.dp)) {
-                Icon(painterResource(R.drawable.ic_more), stringResource(R.string.more), tint = c.ink)
+
+        if (song != null && sheetY.value < full) {
+            Column(
+                Modifier.fillMaxSize().graphicsLayer { translationY = sheetY.value }
+                    .background(c.bg).clickable(enabled = false) {}.windowInsetsPadding(WindowInsets.safeDrawing),
+            ) {
+                Column(dragModifier) {
+                    Box(Modifier.fillMaxWidth().padding(top = Space.xs), contentAlignment = Alignment.Center) {
+                        Box(Modifier.width(36.dp).height(4.dp).clip(CircleShape).background(c.borderStrong))
+                    }
+                    Row(Modifier.fillMaxWidth().padding(horizontal = Space.md, vertical = Space.sm), verticalAlignment = Alignment.CenterVertically) {
+                        Artwork(song.thumbnail, 44.dp)
+                        Spacer(Modifier.width(Space.sm))
+                        Column(Modifier.weight(1f)) {
+                            Text(song.title, style = Rl.type.titleSm, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(song.artistText, style = Rl.type.caption, color = c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        PlayPause(state.isPlaying, state.buffering, big = false)
+                    }
+                    SheetTabs(tab, Modifier) { tab = it }
+                }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    when (tab) {
+                        0 -> UpNext()
+                        1 -> Box(Modifier.fillMaxSize().padding(horizontal = Space.lg), contentAlignment = Alignment.Center) { LyricsView(song, pos) }
+                        else -> Related(song) { item -> settle(false); nav.item(item) }
+                    }
+                }
             }
         }
     }
 }
 
-/** Cover, Video, Lyrics: text tabs in the middle of the top bar, the chosen one in ink over a short green line. */
+/** Song / Video, a two-part pill in the middle of the top bar; the chosen half is filled. */
 @Composable
-private fun ViewTabs(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+private fun SongVideoSwitch(video: Boolean, onChange: (Boolean) -> Unit) {
     val c = Rl.colors
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        labels.forEachIndexed { i, label ->
-            val on = i == selected
-            val line by androidx.compose.animation.core.animateDpAsState(if (on) 20.dp else 0.dp, tween(Motion.BASE, easing = Motion.EaseOut), label = "tab")
-            Column(
-                Modifier.clip(RoundedCornerShape(Radius.sm))
-                    .clickable(role = androidx.compose.ui.semantics.Role.Tab) { onSelect(i) }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(label, style = Rl.type.titleSm, color = if (on) c.ink else c.inkMuted)
-                Spacer(Modifier.height(5.dp))
-                Box(Modifier.width(line).height(3.dp).clip(CircleShape).background(if (c.isDark) c.green else c.greenDeep))
+    Row(Modifier.clip(CircleShape).background(c.surfaceAlt).padding(3.dp)) {
+        listOf(false to R.string.show_song, true to R.string.show_video).forEach { (isVideo, label) ->
+            val on = isVideo == video
+            val fill by androidx.compose.animation.animateColorAsState(if (on) c.bg else c.surfaceAlt, tween(Motion.BASE), label = "seg")
+            Box(
+                Modifier.clip(CircleShape).background(fill).clickable(role = androidx.compose.ui.semantics.Role.Tab) { onChange(isVideo) }
+                    .padding(horizontal = 18.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(stringResource(label), style = Rl.type.label, color = if (on) c.ink else c.inkMuted) }
+        }
+    }
+}
+
+/**
+ * The cover (or video) follows a sideways swipe: let go past a quarter of the way and the next or previous song
+ * slides in from the other side; otherwise it springs back.
+ */
+@Composable
+private fun SwipeSongs(side: androidx.compose.ui.unit.Dp, hasNext: Boolean, content: @Composable () -> Unit) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val dx = remember { androidx.compose.animation.core.Animatable(0f) }
+    val widthPx = with(androidx.compose.ui.platform.LocalDensity.current) { side.toPx() }
+    Box(
+        Modifier.size(side)
+            .graphicsLayer { translationX = dx.value; alpha = 1f - (kotlin.math.abs(dx.value) / widthPx) * 0.6f }
+            .pointerInput(hasNext) {
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        scope.launch {
+                            val goNext = dx.value < -widthPx / 4 && hasNext
+                            val goPrev = dx.value > widthPx / 4
+                            if (!goNext && !goPrev) { dx.animateTo(0f, androidx.compose.animation.core.spring()); return@launch }
+                            dx.animateTo(if (goNext) -widthPx else widthPx, tween(Motion.FAST))
+                            if (goNext) AppGraph.player.next() else AppGraph.player.previousSong()
+                            dx.snapTo(if (goNext) widthPx else -widthPx)
+                            dx.animateTo(0f, tween(Motion.SLOW, easing = Motion.EaseOut))
+                        }
+                    },
+                    onDragCancel = { scope.launch { dx.animateTo(0f) } },
+                ) { change, amount -> change.consume(); scope.launch { dx.snapTo(dx.value + amount) } }
+            },
+        contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
+/** UP NEXT · LYRICS · RELATED, evenly across; the open one in ink. */
+@Composable
+private fun SheetTabs(selected: Int, modifier: Modifier, marked: Boolean = true, onSelect: (Int) -> Unit) {
+    val c = Rl.colors
+    Row(modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+        listOf(R.string.up_next, R.string.lyrics, R.string.related).forEachIndexed { i, label ->
+            Box(Modifier.weight(1f).fillMaxSize().clickable { onSelect(i) }, contentAlignment = Alignment.Center) {
+                Text(stringResource(label).uppercase(), style = Rl.type.label, color = if (i == selected && marked) c.ink else c.inkMuted)
+                if (i == selected && marked) Box(Modifier.align(Alignment.BottomCenter).width(32.dp).height(3.dp).clip(CircleShape).background(if (c.isDark) c.green else c.greenDeep))
             }
+        }
+    }
+}
+
+/** The queue in play order: the song playing marked, tap any to jump to it. */
+@Composable
+private fun UpNext() {
+    val q by AppGraph.player.queue.collectAsState()
+    val downloads by AppGraph.downloads.all.collectAsState()
+    val list = rememberLazyListState()
+    LaunchedEffect(q.current) { if (q.current > 0) list.scrollToItem((q.current - 1).coerceAtLeast(0)) }
+    LazyColumn(Modifier.fillMaxSize(), state = list) {
+        itemsIndexed(q.songs, key = { i, s -> "$i:${s.id}" }) { i, s ->
+            com.relentless.music.ui.components.SongRow(s, { AppGraph.player.skipTo(i) }, download = downloads[s.id], playing = i == q.current)
+        }
+        item { Spacer(Modifier.height(Space.lg)) }
+    }
+}
+
+/** YouTube Music's Related page for the song: more songs, mixes, albums and artists like it. */
+@Composable
+private fun Related(song: Song, onItem: (com.relentless.music.data.model.BrowseItem) -> Unit) {
+    val load = rememberLoad("related:${song.id}") { if (song.isLocal) emptyList() else AppGraph.ytm.related(song.id) }
+    val downloads by AppGraph.downloads.all.collectAsState()
+    when (val s = load.state) {
+        Load.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Rl.colors.greenDeep) }
+        is Load.Failed -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { SecondaryButton(stringResource(R.string.retry), load::reload, icon = R.drawable.ic_retry) }
+        is Load.Ready<List<com.relentless.music.data.model.Shelf>> -> if (s.value.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(stringResource(R.string.related_none), style = Rl.type.body, color = Rl.colors.inkMuted) }
+        } else LazyColumn(Modifier.fillMaxSize()) {
+            items(s.value.size) { i -> com.relentless.music.ui.components.ShelfView(s.value[i], onItem, downloads) }
+            item { Spacer(Modifier.height(Space.lg)) }
         }
     }
 }
@@ -293,6 +431,7 @@ private fun SeekBar(pos: Long, duration: Long) {
 private fun VideoPane(song: Song, playing: Boolean, size: androidx.compose.ui.unit.Dp) {
     val c = Rl.colors
     val url by produceState<Result<String?>?>(null, song.id) {
+        value = null // a new song: not the last one's video while this one's is found
         value = runCatching {
             withContext(Dispatchers.IO) {
                 val id = if (song.isLocal) null else AppGraph.ytm.musicVideo(song.id)
@@ -302,12 +441,12 @@ private fun VideoPane(song: Song, playing: Boolean, size: androidx.compose.ui.un
     }
     val u = url
     if (u == null || u.getOrNull() == null) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Artwork(song.thumbnail, size * 0.8f, shape = RoundedCornerShape(Radius.lg), px = 720)
-            Spacer(Modifier.height(Space.sm))
+        Box(Modifier.size(size), contentAlignment = Alignment.BottomCenter) {
+            Artwork(song.thumbnail, size, shape = RoundedCornerShape(Radius.sm), px = 720)
             Text(
                 stringResource(if (u == null) R.string.video_loading else R.string.no_video),
-                style = Rl.type.bodySm, color = c.inkMuted,
+                style = Rl.type.bodySm, color = Color.White,
+                modifier = Modifier.padding(Space.sm).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = Space.sm, vertical = Space.xxs),
             )
         }
         return
@@ -337,10 +476,21 @@ private fun VideoPane(song: Song, playing: Boolean, size: androidx.compose.ui.un
             if (kotlin.math.abs(player.currentPosition - audio) > 500) player.seekTo(audio + 250)
         }
     }
-    androidx.compose.ui.viewinterop.AndroidView(
-        factory = { android.view.TextureView(it).also(player::setVideoTextureView) },
-        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(Radius.lg)).background(Color.Black),
-    )
+    // The picture fills the square and is cropped at the sides (a 16:9 video loses its edges), like the cover.
+    var aspect by remember(player) { mutableStateOf(16f / 9f) }
+    LaunchedEffect(player) {
+        player.addListener(object : androidx.media3.common.Player.Listener {
+            override fun onVideoSizeChanged(v: androidx.media3.common.VideoSize) {
+                if (v.width > 0 && v.height > 0) aspect = v.width * v.pixelWidthHeightRatio / v.height
+            }
+        })
+    }
+    Box(Modifier.size(size).clip(RoundedCornerShape(Radius.sm)).background(Color.Black), contentAlignment = Alignment.Center) {
+        androidx.compose.ui.viewinterop.AndroidView(
+            factory = { android.view.TextureView(it).also(player::setVideoTextureView) },
+            modifier = if (aspect >= 1f) Modifier.requiredSize(size * aspect, size) else Modifier.requiredSize(size, size / aspect),
+        )
+    }
 }
 
 /** Synced lyrics follow the song (the line being sung in ink, the rest muted; tap a line to go there); plain ones scroll. */

@@ -49,9 +49,9 @@ import com.relentless.music.ui.components.rememberLoad
 import com.relentless.music.ui.theme.Rl
 import com.relentless.music.ui.theme.Space
 
-private val sections = listOf(R.string.library_liked, R.string.library_playlists, R.string.library_albums, R.string.library_artists)
+private val sections = listOf(R.string.library_playlists, R.string.library_liked, R.string.library_albums, R.string.library_artists)
 
-/** The signed-in channel's library: liked songs, playlists, albums and artists, with the channel at the top. */
+/** The signed-in channel's library: playlists (shown first), liked songs, albums and artists, with the channel at the top. */
 @Composable
 fun LibraryScreen(nav: Nav) {
     val account by AppGraph.accounts.state.collectAsState()
@@ -82,7 +82,7 @@ fun LibraryScreen(nav: Nav) {
             items(sections.size) { i -> Chip(stringResource(sections[i]), i == section) { section = i } }
         }
         val key = "${account.cookie.hashCode()}:${account.dataSyncId}:${account.authUser}"
-        if (section == 0) LikedSongs(key) else LibraryList(key, section, nav)
+        if (section == 1) LikedSongs(key) else LibraryList(key, section, nav)
     }
 }
 
@@ -106,7 +106,7 @@ private fun LikedSongs(key: String) {
 private fun LibraryList(key: String, section: Int, nav: Nav) {
     val load = rememberLoad("library:$section:$key") {
         when (section) {
-            1 -> AppGraph.ytm.libraryPlaylists()
+            0 -> AppGraph.ytm.libraryPlaylists()
             2 -> AppGraph.ytm.libraryAlbums()
             else -> AppGraph.ytm.libraryArtists()
         }

@@ -8,6 +8,7 @@ import com.relentless.music.data.model.BrowseItem
 import com.relentless.music.data.model.CollectionPage
 import com.relentless.music.data.model.HomeFeed
 import com.relentless.music.data.model.NextResult
+import com.relentless.music.data.model.Shelf
 import com.relentless.music.data.model.Song
 import com.relentless.music.data.model.SongItem
 import com.relentless.music.data.model.YtChannel
@@ -229,7 +230,14 @@ class YouTubeMusic(private val api: InnerTube) {
         val lyricsId = tabs.firstNotNullOfOrNull { t -> t.str("tabRenderer", "endpoint", "browseEndpoint", "browseId")?.takeIf { it.startsWith("MPLY") } }
         val cont = panel.findFirst("playlistPanelRenderer")?.let { Parser.continuation(it.arr("continuations")) }
             ?: Parser.continuation(panel.obj("continuationContents"))
-        return NextResult(songs, cont, lyricsId)
+        val relatedId = tabs.firstNotNullOfOrNull { t -> t.str("tabRenderer", "endpoint", "browseEndpoint", "browseId")?.takeIf { it.startsWith("MPTR") } }
+        return NextResult(songs, cont, lyricsId, relatedId)
+    }
+
+    /** YouTube Music's "Related" tab for a song: shelves of songs, mixes, albums and artists like it. */
+    suspend fun related(videoId: String): List<Shelf> {
+        val id = next(videoId).relatedId ?: return emptyList()
+        return Parser.shelves(browse(id))
     }
 
     // ------------------------------------------------------------------ Lyrics

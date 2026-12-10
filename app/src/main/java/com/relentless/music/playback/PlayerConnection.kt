@@ -58,6 +58,11 @@ class PlayerConnection(context: Context) {
     private val _state = MutableStateFlow(PlayerState())
     val state: StateFlow<PlayerState> = _state
 
+    /** The queue as it plays (shuffle order when shuffling), and where in it the current song is. */
+    data class Queue(val songs: List<Song> = emptyList(), val current: Int = -1, val indexes: List<Int> = emptyList())
+    private val _queue = MutableStateFlow(Queue())
+    val queue: StateFlow<Queue> = _queue
+
     init {
         scope.launch {
             val c = MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java))).buildAsync().await()
@@ -81,6 +86,7 @@ class PlayerConnection(context: Context) {
 
     private fun publish() {
         val c = controller ?: return
+        publishQueue(c)
         val id = c.currentMediaItem?.mediaId
         _state.value = PlayerState(
             song = id?.let { songs[it] },
@@ -96,6 +102,25 @@ class PlayerConnection(context: Context) {
                 else -> PlayMode.IN_ORDER
             },
         )
+    }
+
+    private fun publishQueue(c: MediaController) {
+        val t = c.currentTimeline
+        val order = mutableListOf<Int>()
+        if (!t.isEmpty) {
+            var i = t.getFirstWindowIndex(c.shuffleModeEnabled)
+            while (i != androidx.media3.common.C.INDEX_UNSET && order.size < t.windowCount) {
+                order += i; i = t.getNextWindowIndex(i, Player.REPEAT_MODE_OFF, c.shuffleModeEnabled)
+            }
+        }
+        val songsNow = order.map { i -> c.getMediaItemAt(i).let { songs[it.mediaId] ?: songOf(it) } }
+        val q = Queue(songsNow, order.indexOf(c.currentMediaItemIndex), order)
+        if (q != _queue.value) _queue.value = q
+    }
+
+    /** Jumps to the song at [position] in [queue]'s order. */
+    fun skipTo(position: Int) = withController { c ->
+        _queue.value.indexes.getOrNull(position)?.let { c.seekTo(it, 0); c.play() }
     }
 
     val positionMs: Long get() = controller?.currentPosition ?: 0
@@ -208,5 +233,7 @@ class PlayerConnection(context: Context) {
     fun toggle() = withController { if (it.isPlaying) it.pause() else { if (it.playbackState == Player.STATE_IDLE) it.prepare(); it.play() } }
     fun next() = withController { it.seekToNextMediaItem() }
     fun previous() = withController { it.seekToPrevious() }
+    /** The song before this one (a swipe), never just back to this song's start. */
+    fun previousSong() = withController { if (it.hasPreviousMediaItem()) it.seekToPreviousMediaItem() else it.seekTo(0) }
     fun seekTo(ms: Long) = withController { it.seekTo(ms) }
 }

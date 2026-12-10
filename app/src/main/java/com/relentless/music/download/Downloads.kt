@@ -84,12 +84,32 @@ class Downloads(private val context: Context) {
         }
     }
 
+    /** How far a saved playlist or album has got: songs done and the whole as 0..1, or null if none of it is saved. */
+    fun progressOf(songIds: List<String>): Pair<Int, Float>? {
+        if (songIds.isEmpty()) return null
+        val entries = songIds.mapNotNull { _all.value[it] }
+        if (entries.isEmpty()) return null
+        val done = entries.count { it.done }
+        val frac = songIds.sumOf { id -> _all.value[id]?.let { if (it.done) 100.0 else it.percent.toDouble() } ?: 0.0 } / (songIds.size * 100.0)
+        return done to frac.toFloat().coerceIn(0f, 1f)
+    }
+
     private fun refreshProgress() {
         val now = manager.currentDownloads.mapNotNull(::entry).associateBy { it.song.id }
         if (now.isNotEmpty()) _all.value = _all.value + now
     }
 
+    /**
+     * Saves [song] for offline. One already saved, or on its way, is left alone: a playlist sharing songs with one
+     * downloaded before only fetches the songs it doesn't have yet.
+     */
     fun download(song: Song) {
+        if (song.isLocal) return
+        _all.value[song.id]?.let { if (it.done || it.active) return }
+        start(song)
+    }
+
+    private fun start(song: Song) {
         val request = DownloadRequest.Builder(song.id, AppGraph.songUri(song.id))
             .setCustomCacheKey(song.id)
             .setData(json.encodeToString(Song.serializer(), song).toByteArray())
@@ -102,7 +122,7 @@ class Downloads(private val context: Context) {
     /** Tries a failed download again (with a fresh link). */
     fun retry(song: Song) {
         AppGraph.streams.invalidate(song.id)
-        download(song)
+        start(song)
     }
 }
 
