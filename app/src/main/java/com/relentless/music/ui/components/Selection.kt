@@ -89,8 +89,14 @@ fun SelectionBar(sel: Selection, songs: List<Song>, extra: List<SelectionAction>
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = Space.xs, vertical = Space.xxs), horizontalArrangement = Arrangement.SpaceEvenly) {
-            BarAction(R.drawable.ic_queue_next, R.string.sel_play_next) { picked.asReversed().forEach(AppGraph.player::playNext); done(R.string.playing_next) }
-            BarAction(R.drawable.ic_queue_add, R.string.sel_queue) { picked.forEach(AppGraph.player::addToQueue); done(R.string.added_to_queue) }
+            // Offline, only the saved songs go in the queue; if none are, that's said.
+            val playable = picked.filter(AppGraph.player::canPlay)
+            BarAction(R.drawable.ic_queue_next, R.string.sel_play_next) {
+                if (playable.isEmpty()) { AppGraph.player.tellOffline(); sel.clear() } else { playable.asReversed().forEach(AppGraph.player::playNext); done(R.string.playing_next) }
+            }
+            BarAction(R.drawable.ic_queue_add, R.string.sel_queue) {
+                if (playable.isEmpty()) { AppGraph.player.tellOffline(); sel.clear() } else { playable.forEach(AppGraph.player::addToQueue); done(R.string.added_to_queue) }
+            }
             if (online.any { downloads[it.id]?.let { d -> d.failed } ?: true }) {
                 BarAction(R.drawable.ic_download, R.string.sel_download) { online.forEach(AppGraph.downloads::download); done() }
             }

@@ -157,9 +157,25 @@ class PlayerConnection(context: Context) {
      */
     var removeFromSource: ((Song) -> (() -> Unit)?)? = null
 
-    /** Plays [list] from [index], nothing after it. */
+    /** Whether [song] can play now: always online; offline only if it's downloaded or a file on the phone. */
+    fun canPlay(song: Song): Boolean =
+        AppGraph.network.online.value || song.isLocal || AppGraph.downloads.all.value[song.id]?.done == true
+
+    /** Said when a song can't play for want of a connection. */
+    fun tellOffline() = com.relentless.music.ui.components.SongMenu.notice(AppGraph.app.getString(com.relentless.music.R.string.offline_not_downloaded))
+
+    /**
+     * Plays [list] from [index], nothing after it. Offline, only the songs saved on the phone are queued, and a tap
+     * on one that isn't says so instead of trying.
+     */
     fun play(list: List<Song>, index: Int = 0) {
         if (list.isEmpty()) return
+        val target = list[index.coerceIn(0, list.lastIndex)]
+        if (!canPlay(target)) { tellOffline(); return }
+        if (!AppGraph.network.online.value) {
+            val saved = list.filter(::canPlay)
+            if (saved.size != list.size) return play(saved, saved.indexOf(target).coerceAtLeast(0))
+        }
         removeFromSource = null
         radioContinuation = null
         radioSeed = null
@@ -173,6 +189,8 @@ class PlayerConnection(context: Context) {
     /** Plays [song] at once, then fills the queue with its radio (songs like it). */
     fun playRadio(song: Song) {
         play(listOf(song))
+        // A radio needs YouTube: offline, the song plays on its own (if it's saved).
+        if (!AppGraph.network.online.value) return
         scope.launch {
             val next = // The song's radio is its "RDAMVM" playlist; asked alone, YouTube answers with just the song.
             runCatching { AppGraph.ytm.next(song.id, playlistId = "RDAMVM${song.id}") }
@@ -188,6 +206,7 @@ class PlayerConnection(context: Context) {
 
     /** A mix or station card: its own queue from YouTube. */
     fun playMix(mix: PlaylistItem) {
+        if (!AppGraph.network.online.value) { tellOffline(); return }
         scope.launch {
             val next = runCatching { AppGraph.ytm.next(mix.seedVideoId, mix.id, mix.params) }.getOrNull() ?: return@launch
             play(next.songs)
@@ -210,17 +229,18 @@ class PlayerConnection(context: Context) {
     }
 
     /** Adds [song] at the end of the queue. */
-    fun addToQueue(song: Song) = withController { c ->
+    fun addToQueue(song: Song) = if (!canPlay(song)) Unit else withController { c ->
         if (c.mediaItemCount == 0) play(listOf(song)) else c.addMediaItem(item(song))
     }
 
-    fun playNext(song: Song) = withController { c ->
+    fun playNext(song: Song) = if (!canPlay(song)) Unit else withController { c ->
         if (c.mediaItemCount == 0) play(listOf(song)) else c.addMediaItem(c.currentMediaItemIndex + 1, item(song))
     }
 
     private fun extendRadioIfNeeded() {
         val c = controller ?: return
         val token = radioContinuation ?: return
+        if (!AppGraph.network.online.value) return
         if (extending || c.mediaItemCount - c.currentMediaItemIndex > 3) return
         extending = true
         scope.launch {

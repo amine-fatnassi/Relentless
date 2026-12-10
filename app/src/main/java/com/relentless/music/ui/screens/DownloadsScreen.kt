@@ -105,7 +105,6 @@ private val kinds = listOf("songs", "device", "playlist", "album", "artist")
 @Composable
 fun DownloadsScreen(nav: Nav) {
     val all by AppGraph.downloads.all.collectAsState()
-    val online by AppGraph.network.online.collectAsState()
     val savedList by AppGraph.saved.all.collectAsState() // regroup when a collection is saved
     val played by AppGraph.played.at.collectAsState()
     val device by AppGraph.local.songs.collectAsState()
@@ -124,7 +123,6 @@ fun DownloadsScreen(nav: Nav) {
             pluralStringResource(R.plurals.downloads_count, done.size, done.size, Formatter.formatShortFileSize(LocalContext.current, entries.sumOf { it.bytes })),
             Modifier.padding(start = Space.md, end = Space.md, top = Space.lg, bottom = Space.xs), big = true,
         )
-        if (!online) OfflineBanner()
         SearchField(query, { query = it }, onSubmit = {}, modifier = Modifier.padding(horizontal = Space.md, vertical = Space.xs), hint = R.string.downloads_search_hint)
         LazyRow(contentPadding = PaddingValues(horizontal = Space.md, vertical = Space.sm), horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
             items(sections.size) { i ->

@@ -27,7 +27,13 @@ class InnerTubeException(message: String, val code: Int = 0) : IOException(messa
  * Client for YouTube Music's private "InnerTube" API, the one music.youtube.com itself uses. Signed-in requests carry
  * the session cookies plus a SAPISIDHASH header; a brand channel is selected with `onBehalfOfUser`.
  */
-class InnerTube(private val http: OkHttpClient, private val accounts: AccountStore) {
+class InnerTube(
+    private val http: OkHttpClient,
+    private val accounts: AccountStore,
+    /** Last answers to page requests, shown when offline. */
+    private val cache: ResponseCache? = null,
+    private val isOnline: () -> Boolean = { true },
+) {
     companion object {
         const val BASE = "https://music.youtube.com/youtubei/v1/"
         const val ORIGIN = "https://music.youtube.com"
@@ -125,8 +131,9 @@ class InnerTube(private val http: OkHttpClient, private val accounts: AccountSto
                 if (account.visitorData.isBlank()) {
                     Regex("\"VISITOR_DATA\":\"([^\"]+)\"").find(html)?.groupValues?.get(1)?.let(accounts::setVisitorData)
                 }
+                // Only a read that went through counts: one made offline is tried again once back online.
+                versionChecked = true
             }
-            versionChecked = true
         }
     }
 
@@ -140,17 +147,34 @@ class InnerTube(private val http: OkHttpClient, private val accounts: AccountSto
         }.getOrDefault(null to null)
     }
 
+    /**
+     * Pages (browse, next) are kept as they come in, per account. Offline they come from the phone straight away;
+     * a request that fails for want of a connection falls back to the kept copy too. Edits are never kept.
+     */
     suspend fun post(endpoint: String, body: JsonObject = JsonObject(emptyMap()), query: String = ""): JsonObject =
         withContext(Dispatchers.IO) {
-            ensureClientVersion()
+            val a = account
+            val key = if ((endpoint == "browse" || endpoint == "next") && cache != null)
+                "$endpoint|$query|$body|${a.cookie.hashCode()}|${a.dataSyncId}|${a.authUser}" else null
+            if (key != null && !isOnline()) return@withContext cache!!.get(key) ?: throw java.net.UnknownHostException("offline")
             try {
-                postOnce(endpoint, body, query, anonymous = false)
-            } catch (e: InnerTubeException) {
-                if (e.code != 400 || plainContext) throw e
-                plainContext = true
-                try { postOnce(endpoint, body, query, anonymous = false) } catch (again: InnerTubeException) { plainContext = false; throw e }
+                postOnline(endpoint, body, query).also { res -> key?.let { cache!!.put(it, res) } }
+            } catch (e: IOException) {
+                if (e is InnerTubeException || key == null) throw e
+                cache!!.get(key) ?: throw e
             }
         }
+
+    private suspend fun postOnline(endpoint: String, body: JsonObject, query: String): JsonObject {
+        ensureClientVersion()
+        return try {
+            postOnce(endpoint, body, query, anonymous = false)
+        } catch (e: InnerTubeException) {
+            if (e.code != 400 || plainContext) throw e
+            plainContext = true
+            try { postOnce(endpoint, body, query, anonymous = false) } catch (again: InnerTubeException) { plainContext = false; throw e }
+        }
+    }
 
     /** Without the account: searches (so every keystroke doesn't land in the account's search history). */
     suspend fun postAnonymous(endpoint: String, body: JsonObject = JsonObject(emptyMap()), query: String = ""): JsonObject =

@@ -20,7 +20,7 @@ data class Prefs(
     /** Plays are remembered for Recently played, Stats and radio. */
     val keepHistory: Boolean = true,
     /** Losing the connection opens Downloads. */
-    val offlineToDownloads: Boolean = true,
+    val offlineToDownloads: Boolean = false,
 )
 
 class SettingsStore(private val context: Context) {
@@ -29,13 +29,19 @@ class SettingsStore(private val context: Context) {
     val state: StateFlow<Prefs> = _state
     val current: Prefs get() = _state.value
 
-    private fun read() = Prefs(
+    private fun read(): Prefs {
+        // 1.4.0: offline, the app now shows the music as it was last online, so it stays where it is by default.
+        if (!prefs.contains("offlineLastState")) prefs.edit { putBoolean("offlineToDownloads", false); putBoolean("offlineLastState", true) }
+        return readPrefs()
+    }
+
+    private fun readPrefs() = Prefs(
         theme = runCatching { ThemeMode.valueOf(prefs.getString("theme", null)!!) }.getOrDefault(ThemeMode.SYSTEM),
         dataSaver = prefs.getBoolean("dataSaver", false),
         freshRadio = prefs.getBoolean("freshRadio", true),
         ownInRadio = prefs.getBoolean("ownInRadio", true),
         keepHistory = prefs.getBoolean("keepHistory", true),
-        offlineToDownloads = prefs.getBoolean("offlineToDownloads", true),
+        offlineToDownloads = prefs.getBoolean("offlineToDownloads", false),
     )
 
     fun update(change: (Prefs) -> Prefs) {

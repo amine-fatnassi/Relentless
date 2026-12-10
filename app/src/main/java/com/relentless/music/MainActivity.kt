@@ -135,7 +135,12 @@ private fun AppShell() {
 
     Box(Modifier.fillMaxSize().background(Rl.colors.bg)) {
         Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f).windowInsetsPadding(WindowInsets.statusBars)) {
+            // Offline, every page shows what was saved the last time it was online, under one notice.
+            AnimatedVisibility(
+                !online, Modifier.windowInsetsPadding(WindowInsets.statusBars),
+                enter = androidx.compose.animation.expandVertically(), exit = androidx.compose.animation.shrinkVertically(),
+            ) { com.relentless.music.ui.screens.OfflineBanner(R.string.offline_last_state) }
+            Box(Modifier.weight(1f).then(if (online) Modifier.windowInsetsPadding(WindowInsets.statusBars) else Modifier)) {
                 Crossfade(tab, animationSpec = tween(Motion.BASE, easing = Motion.EaseOut), label = "tabs") { t ->
                     when (t) {
                         0 -> HomeScreen(nav)

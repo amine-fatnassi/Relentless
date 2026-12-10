@@ -98,8 +98,10 @@ fun SongMenuSheet(nav: Nav) {
                 PlaylistPicker(listOf(s.id)) { close() }
                 return@Column
             }
-            MenuRow(R.drawable.ic_queue_next, R.string.play_next) { act(R.string.playing_next) { AppGraph.player.playNext(s) } }
-            MenuRow(R.drawable.ic_queue_add, R.string.add_to_queue) { act(R.string.added_to_queue) { AppGraph.player.addToQueue(s) } }
+            // Offline, a song that isn't saved can't be queued: that's said instead.
+            val playable = AppGraph.player.canPlay(s)
+            MenuRow(R.drawable.ic_queue_next, R.string.play_next) { if (playable) act(R.string.playing_next) { AppGraph.player.playNext(s) } else act { AppGraph.player.tellOffline() } }
+            MenuRow(R.drawable.ic_queue_add, R.string.add_to_queue) { if (playable) act(R.string.added_to_queue) { AppGraph.player.addToQueue(s) } else act { AppGraph.player.tellOffline() } }
             // A file from the phone has no YouTube radio, download, playlist or pages.
             if (s.isLocal) return@Column
             MenuRow(R.drawable.ic_radio, R.string.start_radio) { act { AppGraph.player.playRadio(s) } }

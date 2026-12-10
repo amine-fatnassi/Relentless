@@ -71,7 +71,9 @@ Each of these can be switched off in Settings.
   - **Songs already saved are never downloaded twice.** A playlist that shares songs with one you downloaded before only fetches the new ones.
   - A playlist or album that's downloading shows a **progress ring** on its row and card everywhere, and a check once it's done. Songs that failed to download don't keep it spinning: they're listed inside it, to retry with a tap.
   - The download notification shows **how many songs are left**, counting down as each one is saved.
-- **Offline is detected automatically.** When the connection drops, the app takes you to Downloads.
+- **Offline, your music as it was last online.** Home, your library, playlists, albums and artist pages are kept on the phone as you browse. With no connection they show as you last saw them, under a *No internet* notice, and refresh by themselves once you're back online. Stats work offline too.
+  - Tapping a song that isn't downloaded says so instead of trying to play it; playing a playlist offline queues just its downloaded songs.
+  - *Open Downloads when offline* in Settings takes you to Downloads instead when the connection drops.
 - **Downloads tab**
   - A search bar at the top filters the songs and groups.
   - Songs are grouped by **Songs · Playlists · Albums · Artists**, each showing how many it holds, and each group opens its own page.

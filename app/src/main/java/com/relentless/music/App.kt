@@ -67,7 +67,9 @@ object AppGraph {
     val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
     /** Playlist edits go to YouTube one at a time, in order: a move names the song after it, so order matters. */
     val playlistEdits = kotlinx.coroutines.sync.Mutex()
-    val innerTube by lazy { InnerTube(http, accounts) }
+    val innerTube by lazy {
+        InnerTube(http, accounts, com.relentless.music.data.yt.ResponseCache(File(app.filesDir, "pages")), isOnline = { network.online.value })
+    }
     val ytm by lazy { YouTubeMusic(innerTube) }
     val streams by lazy {
         StreamResolver(innerTube, http, onFormatChanged = { id ->

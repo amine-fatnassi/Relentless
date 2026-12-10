@@ -164,6 +164,18 @@ private fun PageHeader(cover: String?, title: String, savedId: String, downloadA
  */
 private class PlaylistEdit(val page: CollectionPage, val onChanged: (CollectionPage) -> Unit, val reload: () -> Unit)
 
+/** Playlists waiting to be read again after an edit (one wait each, so quick drags read it once). */
+private val resaving = HashMap<String, kotlinx.coroutines.Job>()
+
+/** Reads the edited playlist again, so the copy kept for offline shows the change too. */
+private fun resave(id: String) {
+    resaving.remove(id)?.cancel()
+    resaving[id] = AppGraph.scope.launch {
+        kotlinx.coroutines.delay(1_500)
+        runCatching { AppGraph.playlistEdits.withLock { AppGraph.ytm.playlist(id) } }
+    }
+}
+
 /**
  * Sends one playlist change to YouTube Music. It runs on the app's scope, after any change sent before it, so it is
  * saved even when the page is left right away.
@@ -172,7 +184,10 @@ private fun saveEdit(p: PlaylistEdit, done: Int? = null, send: suspend () -> Uni
     val ctx = AppGraph.app // the page may be gone by the time YouTube answers
     AppGraph.scope.launch {
         AppGraph.playlistEdits.withLock { runCatching { send() } }
-            .onSuccess { onSaved(); done?.let { com.relentless.music.ui.components.SongMenu.notice(ctx.getString(it)) } }
+            .onSuccess {
+                onSaved(); done?.let { com.relentless.music.ui.components.SongMenu.notice(ctx.getString(it)) }
+                resave(p.page.id)
+            }
             .onFailure {
                 com.relentless.music.ui.components.SongMenu.notice(ctx.getString(R.string.edit_failed, it.message ?: ""))
                 p.reload()

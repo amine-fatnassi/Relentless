@@ -219,4 +219,6 @@
         <item quantity="one">%1$d not downloaded</item>
         <item quantity="other">%1$d not downloaded</item>
     </plurals>
+    <string name="offline_last_state">No internet. Showing your music as it was last time you were online.</string>
+    <string name="offline_not_downloaded">No internet, and this isn\'t downloaded, so it can\'t play right now.</string>
 </resources>
