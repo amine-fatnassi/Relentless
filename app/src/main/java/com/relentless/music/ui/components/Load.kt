@@ -13,6 +13,7 @@ import com.relentless.music.R
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 import java.net.UnknownHostException
 
@@ -23,7 +24,7 @@ sealed interface Load<out T> {
 }
 
 /** Loads one thing for a screen, survives rotation, and can be asked again. */
-class LoadVm<T>(private val fetch: suspend () -> T) : ViewModel() {
+class LoadVm<T>(private val fetch: suspend () -> T, private var version: Int = 0) : ViewModel() {
     var state by mutableStateOf<Load<T>>(Load.Loading)
         private set
 
@@ -39,6 +40,18 @@ class LoadVm<T>(private val fetch: suspend () -> T) : ViewModel() {
         stale = false
         viewModelScope.launch {
             runCatching { fetch() }.onSuccess { state = Load.Ready(it) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; stale = true }
+        }
+    }
+
+    /** What it shows was changed elsewhere ([now] differs): fetched again and swapped in quietly. */
+    fun sync(now: Int) {
+        if (now == version) return
+        version = now
+        if (state !is Load.Ready) return reload()
+        viewModelScope.launch {
+            // After any edit still being sent, so an older copy doesn't undo it on screen.
+            runCatching { AppGraph.playlistEdits.withLock { fetch() } }
+                .onSuccess { state = Load.Ready(it) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
         }
     }
 
@@ -64,8 +77,9 @@ class LoadVm<T>(private val fetch: suspend () -> T) : ViewModel() {
  * was saved) refreshes by itself when the connection comes back.
  */
 @Composable
-fun <T> rememberLoad(key: String, fetch: suspend () -> T): LoadVm<T> {
-    val vm = viewModel(key = key) { LoadVm(fetch) }
+fun <T> rememberLoad(key: String, version: Int = 0, fetch: suspend () -> T): LoadVm<T> {
+    val vm = viewModel(key = key) { LoadVm(fetch, version) }
+    LaunchedEffect(version) { vm.sync(version) }
     val online by AppGraph.network.online.collectAsState()
     LaunchedEffect(online) { if (online) vm.refreshIfStale() }
     return vm

@@ -70,23 +70,26 @@ import com.relentless.music.ui.theme.Space
 /** An album or a playlist: cover, title, Play and Download all, then its songs. */
 @Composable
 fun CollectionScreen(id: String, album: Boolean, nav: Nav) {
-    val load = com.relentless.music.ui.components.rememberLoad("${if (album) "album" else "playlist"}:$id") {
+    val load = com.relentless.music.ui.components.rememberLoad("${if (album) "album" else "playlist"}:$id", com.relentless.music.data.library.Playlists.version(id)) {
         if (album) AppGraph.ytm.album(id) else AppGraph.ytm.playlist(id)
     }
     Column(Modifier.fillMaxSize()) {
-        TopBar((load.state as? Load.Ready<CollectionPage>)?.value?.title ?: "", nav.back)
+        val shown = (load.state as? Load.Ready<CollectionPage>)?.value
+        var deleting by remember { mutableStateOf(false) }
+        TopBar(shown?.title ?: "", nav.back) {
+            // Liked music can't be deleted.
+            if (!album && shown?.owned == true && shown.id != "LM") androidx.compose.material3.IconButton(onClick = { deleting = true }) {
+                Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.delete_playlist), tint = Rl.colors.ink)
+            }
+        }
+        if (deleting) DeletePlaylists(listOf(id), onDismiss = { deleting = false }, onConfirm = nav.back)
         when (val s = load.state) {
             Load.Loading -> PageSkeleton()
             is Load.Failed -> FailedState(s, load::reload)
             is Load.Ready<CollectionPage> -> {
                 val page = s.value
                 val saveAll = {
-                    page.songs.forEach(AppGraph.downloads::download)
-                    AppGraph.saved.save(
-                        com.relentless.music.data.library.SavedCollection(
-                            if (album) id else page.id, album, page.title, page.subtitle, page.thumbnail, page.songs.map { it.id }, System.currentTimeMillis(),
-                        ),
-                    )
+                    com.relentless.music.data.library.Playlists.download(if (album) id else page.id, album, page)
                 }
                 val edit = if (!album && page.owned) PlaylistEdit(page, onChanged = load::replace, reload = load::reload) else null
                 val source = if (album) id else page.id
@@ -133,17 +136,19 @@ private fun PageHeader(cover: String?, title: String, savedId: String, downloadA
         }
         if (songs.isNotEmpty()) {
             Spacer(Modifier.height(Space.md))
+            val saved = com.relentless.music.ui.components.savedCollection(savedId)
+            AppGraph.downloads.all.collectAsState().value
+            val progress = saved?.let { AppGraph.downloads.progressOf(songs.map { s -> s.id }) }
             Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                 PrimaryButton(stringResource(R.string.play), { AppGraph.player.play(songs); if (savedId.isNotBlank()) AppGraph.played.played(savedId) })
                 // Once downloading, the button follows it: songs done so far with a ring, then Downloaded.
-                val saved = com.relentless.music.ui.components.savedCollection(savedId)
-                AppGraph.downloads.all.collectAsState().value
-                val progress = saved?.let { AppGraph.downloads.progressOf(songs.map { s -> s.id }) }
                 val total = songs.count { !it.isLocal }
                 when {
                     progress == null -> SecondaryButton(stringResource(R.string.download_all), downloadAll, icon = R.drawable.ic_download)
                     // Finished even if a song failed: it's listed in Downloads, to retry from there.
-                    progress.finished || progress.done >= total -> SecondaryButton(stringResource(R.string.downloaded), downloadAll, icon = R.drawable.ic_check)
+                    progress.done + progress.failed >= total -> SecondaryButton(stringResource(R.string.downloaded), downloadAll, icon = R.drawable.ic_check)
+                    // Nothing on its way but songs missing (cancelled, or added since): the rest can be fetched.
+                    progress.finished -> SecondaryButton(stringResource(R.string.download_all), downloadAll, icon = R.drawable.ic_download)
                     else -> Row(
                         Modifier.clip(CircleShape).border(1.dp, Rl.colors.borderStrong, CircleShape).padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -153,6 +158,10 @@ private fun PageHeader(cover: String?, title: String, savedId: String, downloadA
                         Text(stringResource(R.string.downloading_of, progress.done, total), style = Rl.type.label, color = Rl.colors.ink)
                     }
                 }
+            }
+            if (progress != null && !progress.finished) {
+                Spacer(Modifier.height(Space.xs))
+                SecondaryButton(stringResource(R.string.cancel_download), { AppGraph.downloads.cancel(savedId) }, icon = R.drawable.ic_close)
             }
         }
     }
@@ -360,7 +369,7 @@ private fun Suggestions(page: CollectionPage) {
                     val done = song.id in added
                     SecondaryButton(stringResource(if (done) R.string.added else R.string.add), {
                         if (!done) AppGraph.scope.launch {
-                            runCatching { AppGraph.ytm.addToPlaylist(page.id, listOf(song.id)) }
+                            runCatching { com.relentless.music.data.library.Playlists.add(page.id, listOf(song.id)) }
                                 .onSuccess { added += song.id }
                                 .onFailure { com.relentless.music.ui.components.SongMenu.notice(ctx.getString(R.string.add_failed, it.message ?: "")) }
                         }

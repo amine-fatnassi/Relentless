@@ -26,7 +26,13 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.async
 
-class App : Application() {
+class App : Application(), coil3.SingletonImageLoader.Factory {
+    /** A downloaded cover is read from the phone, whatever size is asked for. */
+    override fun newImageLoader(context: coil3.PlatformContext): coil3.ImageLoader =
+        coil3.ImageLoader.Builder(context)
+            .components { add(coil3.map.Mapper<String, File> { data, _ -> com.relentless.music.download.Covers.saved(data) }) }
+            .build()
+
     override fun onCreate() {
         super.onCreate()
         AppGraph.app = this

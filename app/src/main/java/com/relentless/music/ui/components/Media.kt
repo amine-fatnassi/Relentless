@@ -173,6 +173,8 @@ fun CollectionMark(id: String, modifier: Modifier = Modifier) {
     AppGraph.downloads.all.collectAsState().value // follow progress
     val p = AppGraph.downloads.progressOf(saved.songIds) ?: return
     val frac = p.fraction
+    // Stopped part way: neither saving nor saved.
+    if (p.finished && p.done + p.failed < saved.songIds.size) return
     // Done once nothing is still on its way: songs that failed are listed inside, to retry, not left spinning here.
     if (p.finished) {
         Icon(painterResource(R.drawable.ic_check), stringResource(R.string.downloaded), tint = c.greenDeep, modifier = modifier.size(18.dp))
@@ -206,11 +208,21 @@ fun ItemCard(item: BrowseItem, onClick: () -> Unit, width: Dp = 140.dp) {
 
 /** A list row for anything that isn't a song (search results, library lists). */
 @Composable
-fun ItemRow(item: BrowseItem, onClick: () -> Unit) {
+fun ItemRow(item: BrowseItem, selected: Boolean? = null, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+    val c = Rl.colors
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).combinedClickable(onClick = onClick, onLongClick = (item as? SongItem)?.let { { SongMenu.open(it.song) } }).padding(horizontal = Space.md, vertical = Space.xs),
+        Modifier.fillMaxWidth().heightIn(min = 64.dp)
+            .background(if (selected == true) c.greenSoft else androidx.compose.ui.graphics.Color.Transparent)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick ?: (item as? SongItem)?.let { { SongMenu.open(it.song) } })
+            .padding(horizontal = Space.md, vertical = Space.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (selected != null) {
+            Icon(
+                painterResource(if (selected) R.drawable.ic_check_circle else R.drawable.ic_circle), null,
+                tint = if (selected) c.greenDeep else c.inkMuted, modifier = Modifier.padding(end = Space.sm).size(22.dp),
+            )
+        }
         Artwork(item.thumbnail, 48.dp, shape = if (item is ArtistItem) CircleShape else RoundedCornerShape(Radius.sm))
         Spacer(Modifier.width(Space.sm))
         Column(Modifier.weight(1f)) {

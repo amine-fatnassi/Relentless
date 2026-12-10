@@ -6,6 +6,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.launch
@@ -88,6 +94,10 @@ private fun rememberPosition(): Long = produceState(AppGraph.player.positionMs) 
     while (isActive) { value = AppGraph.player.positionMs; delay(250) }
 }.value
 
+/** Redraws only [content] as the position moves. */
+@Composable
+private fun WithPosition(content: @Composable (Long) -> Unit) = content(rememberPosition())
+
 /** The bar above the tabs while something plays: cover, title, a thin progress line, play/pause and next. */
 @Composable
 fun MiniPlayer(onOpen: () -> Unit) {
@@ -155,28 +165,26 @@ fun PlayerScreen(onClose: () -> Unit, nav: com.relentless.music.ui.Nav) {
     var video by rememberSaveable { mutableStateOf(false) }
     var tab by rememberSaveable { mutableStateOf(0) }
     val downloads by AppGraph.downloads.all.collectAsState()
-    val pos = rememberPosition()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     // How far the player has been pulled down to close it.
     val dismissY = remember { androidx.compose.animation.core.Animatable(0f) }
     BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { translationY = dismissY.value }.background(c.bg).clickable(enabled = false) {}) {
         val full = constraints.maxHeight.toFloat()
-        // How far down the Up next / Lyrics / Related sheet is: [full] closed, 0 open.
-        val sheetY = remember { androidx.compose.animation.core.Animatable(full) }
-        fun settle(open: Boolean) = scope.launch { sheetY.animateTo(if (open) 0f else full, tween(Motion.SLOW, easing = Motion.EaseOut)) }
-        // Follows the finger; on release it opens or closes by the last direction moved (a flick), else by how far.
-        val dragModifier = Modifier.pointerInput(full) {
-            var lastDy = 0f
-            detectVerticalDragGestures(
-                onDragEnd = { settle(if (kotlin.math.abs(lastDy) > 4f) lastDy < 0 else sheetY.value < full / 2) },
-                onDragCancel = { settle(sheetY.value < full / 2) },
-            ) { change, dy ->
-                change.consume()
-                lastDy = dy
-                scope.launch { sheetY.snapTo((sheetY.value + dy).coerceIn(0f, full)) }
-            }
-        }
-        androidx.activity.compose.BackHandler(enabled = sheetY.targetValue < full) { settle(false) }
+        // The Up next / Lyrics / Related sheet.
+        val flick = with(androidx.compose.ui.platform.LocalDensity.current) { 300.dp.toPx() }
+        val sheet = remember(full) { PullSheet(full, flick, scope) }
+        val dragModifier = Modifier.draggable(
+            rememberDraggableState { sheet.drag(it) }, Orientation.Vertical,
+            startDragImmediately = sheet.moving,
+            onDragStarted = { sheet.stop() },
+            onDragStopped = { velocity -> sheet.release(velocity) },
+        )
+        // Changes only as it appears or goes, so dragging doesn't redo the whole page every frame.
+        val sheetShown by remember(sheet) { derivedStateOf { sheet.y < full } }
+        // Built once the player has slid in, so the first pull doesn't stutter.
+        var sheetReady by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { delay(Motion.SLOW + 100L); sheetReady = true }
+        androidx.activity.compose.BackHandler(enabled = sheet.open || sheetShown) { sheet.settle(false) }
 
         // Swiping down anywhere on the player pulls it down with the finger; let go past a quarter of the screen, or
         // flick down, and it closes; otherwise it springs back. Not while Up next / Lyrics / Related is open.
@@ -193,7 +201,7 @@ fun PlayerScreen(onClose: () -> Unit, nav: com.relentless.music.ui.Nav) {
                 },
                 onDragCancel = { scope.launch { dismissY.animateTo(0f) } },
             ) { change, dy ->
-                if (sheetY.value < full) return@detectVerticalDragGestures
+                if (sheet.y < full) return@detectVerticalDragGestures
                 change.consume()
                 lastDy = dy
                 scope.launch { dismissY.snapTo((dismissY.value + dy).coerceIn(0f, full)) }
@@ -230,7 +238,7 @@ fun PlayerScreen(onClose: () -> Unit, nav: com.relentless.music.ui.Nav) {
                 )
                 Text(state.error ?: song.artistText, style = Rl.type.body, color = if (state.error != null) c.red else c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(Space.sm))
-                SeekBar(pos, state.durationMs)
+                WithPosition { SeekBar(it, state.durationMs) }
                 Row(Modifier.fillMaxWidth().padding(vertical = Space.sm), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     ModeButton(state.mode)
                     IconButton(onClick = AppGraph.player::previous, modifier = Modifier.size(56.dp)) {
@@ -250,15 +258,17 @@ fun PlayerScreen(onClose: () -> Unit, nav: com.relentless.music.ui.Nav) {
                 }
             }
             // The handle: drag it up, or tap a tab, for the sheet.
-            SheetTabs(tab, dragModifier, marked = false) { tab = it; settle(true) }
+            SheetTabs(tab, dragModifier, marked = false) { tab = it; sheet.settle(true) }
         }
 
-        if (song != null && sheetY.value < full) {
+        if (song != null && (sheetReady || sheetShown)) {
             Column(
-                Modifier.fillMaxSize().graphicsLayer { translationY = sheetY.value }
-                    .background(c.bg).clickable(enabled = false) {}.windowInsetsPadding(WindowInsets.safeDrawing),
+                Modifier.fillMaxSize().graphicsLayer { translationY = sheet.y; alpha = if (sheet.y < full) 1f else 0f }
+                    // Closed, it waits below the screen: not there for screen readers.
+                    .then(if (sheetShown) Modifier else Modifier.clearAndSetSemantics {})
+                    .background(c.bg).clickable(enabled = false) {}.then(dragModifier).windowInsetsPadding(WindowInsets.safeDrawing),
             ) {
-                Column(dragModifier) {
+                Column {
                     Box(Modifier.fillMaxWidth().padding(top = Space.xs), contentAlignment = Alignment.Center) {
                         Box(Modifier.width(36.dp).height(4.dp).clip(CircleShape).background(c.borderStrong))
                     }
@@ -273,11 +283,11 @@ fun PlayerScreen(onClose: () -> Unit, nav: com.relentless.music.ui.Nav) {
                     }
                     SheetTabs(tab, Modifier) { tab = it }
                 }
-                Box(Modifier.weight(1f).fillMaxWidth()) {
+                Box(Modifier.weight(1f).fillMaxWidth().nestedScroll(sheet.fromList)) {
                     when (tab) {
                         0 -> UpNext()
-                        1 -> Box(Modifier.fillMaxSize().padding(horizontal = Space.lg), contentAlignment = Alignment.Center) { LyricsView(song, pos) }
-                        else -> Related(song) { item -> settle(false); nav.item(item) }
+                        1 -> Box(Modifier.fillMaxSize().padding(horizontal = Space.lg), contentAlignment = Alignment.Center) { WithPosition { LyricsView(song, it) } }
+                        else -> Related(song) { item -> sheet.settle(false); nav.item(item) }
                     }
                 }
             }

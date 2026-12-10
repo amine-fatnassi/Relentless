@@ -107,6 +107,8 @@ class PlaybackService : MediaSessionService() {
             // Refused at the start (403/410) or partway through a stitched read: the link is dead, try another way.
             val refused = chain.any { (it is HttpDataSource.InvalidResponseCodeException && it.responseCode in setOf(403, 410)) || (it is com.relentless.music.data.stream.PieceRefused) }
             if (!refused && error.errorCode != PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) return
+            // Offline, trying again can't work.
+            if (!AppGraph.network.online.value) return
             if (retriedId != id) { retriedId = id; tries = 0 }
             // Twice: a refused quick link, then NewPipe's (which can expire too on a long pause).
             if (++tries > 2) return

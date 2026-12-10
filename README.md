@@ -49,13 +49,16 @@
     - the queue or mix that's playing; tap any song to jump to it;
     - lyrics that scroll along with the song;
     - YouTube Music's related songs, mixes, albums and artists.
+  - The sheet follows your finger and keeps the speed of a flick; pull down from the top of a list to close it.
 - **Synced lyrics:** YouTube Music's own lyrics first, then [LRCLIB](https://lrclib.net), then plain text. Lyrics are cached on the phone.
 - **Search like YouTube Music**
   - With nothing typed, it shows your recent searches and songs recommended from what you've been playing.
   - While you type, matching past searches and YouTube's suggestions; the ↖ arrow copies one into the box. Search history stays on the phone.
 - **Pick several songs at once:** long-press a song in a playlist, album, artist page or Downloads, tap more, then Play next, Queue, Download, Add to playlist or Remove them together. With one song picked, *More* opens its full menu (Start radio, Go to artist, …).
 - **Edit your own playlists:** drag the ≡ handle to reorder songs, or remove songs (pick them and *Remove*, or *Remove from playlist* in a song's menu, also from the player while it plays). Changes show at once and keep saving to YouTube Music even if you leave the page right away.
-- **Last played first:** the playlist or album you last played from moves to the top of your Library and Downloads lists.
+- **Manage playlists:** long-press playlists in Library to pick several, then play, download or delete them. Your own are deleted from YouTube Music (after asking); others only leave your library.
+- **Add to playlist:** long-press in the list to add to several playlists at once.
+- **Last played first:** the playlist or album you last played from moves to the top of your Library, Downloads and *Add to playlist* lists.
 
 ### 📻 Smarter radio
 Radio starts from YouTube's own radio for the song (`RDAMVM…`). Relentless then reshapes it using your own listening history, all kept on the phone:
@@ -71,7 +74,10 @@ Each of these can be switched off in Settings.
   - **Songs already saved are never downloaded twice.** A playlist that shares songs with one you downloaded before only fetches the new ones.
   - A playlist or album that's downloading shows a **progress ring** on its row and card everywhere, and a check once it's done. Songs that failed to download don't keep it spinning: they're listed inside it, to retry with a tap.
   - The download notification shows **how many songs are left**, counting down as each one is saved.
+  - **Cancel download** stops a playlist or album part way; the songs already saved stay.
+  - **Cover art is saved with your downloads**, so it shows offline too.
 - **Offline, your music as it was last online.** Home, your library, playlists, albums and artist pages are kept on the phone as you browse. With no connection they show as you last saw them, under a *No internet* notice, and refresh by themselves once you're back online. Stats work offline too.
+  - In Library, the Playlists, Albums and Artists tabs show what you've downloaded.
   - Tapping a song that isn't downloaded says so instead of trying to play it; playing a playlist offline queues just its downloaded songs.
   - *Open Downloads when offline* in Settings takes you to Downloads instead when the connection drops.
 - **Downloads tab**

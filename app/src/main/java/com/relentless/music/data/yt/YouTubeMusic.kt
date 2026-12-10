@@ -18,6 +18,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import kotlinx.serialization.json.put
 import java.util.Locale
 
@@ -182,6 +183,17 @@ class YouTubeMusic(private val api: InnerTube) {
         if (status != null && status != "STATUS_SUCCEEDED") {
             throw java.io.IOException(res.findFirst("addToToastAction").findFirst("text").text() ?: "YouTube Music didn't add it")
         }
+    }
+
+    suspend fun deletePlaylist(playlistId: String) {
+        val res = api.post("playlist/delete", buildJsonObject { put("playlistId", playlistId.removePrefix("VL")) })
+        val status = res.str("status")
+        if (status != null && status != "STATUS_SUCCEEDED") throw java.io.IOException("YouTube Music didn't delete it")
+    }
+
+    /** Takes someone else's playlist out of the library. */
+    suspend fun removeFromLibrary(playlistId: String) {
+        api.post("like/removelike", buildJsonObject { putJsonObject("target") { put("playlistId", playlistId.removePrefix("VL")) } })
     }
 
     /**

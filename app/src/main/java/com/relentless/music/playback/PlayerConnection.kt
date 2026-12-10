@@ -75,13 +75,25 @@ class PlayerConnection(context: Context) {
                 override fun onEvents(player: Player, events: Player.Events) = publish()
                 override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = extendRadioIfNeeded()
                 override fun onPlayerError(error: PlaybackException) {
-                    _state.value = _state.value.copy(error = error.cause?.message ?: error.message)
+                    val offline = failedForNoConnection(c, error)
+                    if (offline) tellOffline()
+                    _state.value = _state.value.copy(error = if (offline) AppGraph.app.getString(com.relentless.music.R.string.offline_not_downloaded) else error.cause?.message ?: error.message)
                 }
             })
             pending.forEach { it(c) }
             pending.clear()
             publish()
         }
+    }
+
+    /** A song not on the phone that failed because there's no internet, even if the phone still claims there is. */
+    private fun failedForNoConnection(c: MediaController, error: PlaybackException): Boolean {
+        val id = c.currentMediaItem?.mediaId ?: return false
+        if (id.startsWith(Song.LOCAL) || AppGraph.downloads.all.value[id]?.done == true) return false
+        return !AppGraph.network.online.value ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+            generateSequence(error as Throwable) { it.cause }.any { e -> listOf("resolve host", "failed to connect", "timeout", "timed out").any { e.message?.contains(it, ignoreCase = true) == true } }
     }
 
     private fun withController(block: (MediaController) -> Unit) {
@@ -124,7 +136,8 @@ class PlayerConnection(context: Context) {
 
     /** Jumps to the song at [position] in [queue]'s order. */
     fun skipTo(position: Int) = withController { c ->
-        _queue.value.indexes.getOrNull(position)?.let { c.seekTo(it, 0); c.play() }
+        if (_queue.value.songs.getOrNull(position)?.let(::canPlay) == false) tellOffline()
+        else _queue.value.indexes.getOrNull(position)?.let { c.seekTo(it, 0); c.play() }
     }
 
     val positionMs: Long get() = controller?.currentPosition ?: 0
@@ -143,7 +156,7 @@ class PlayerConnection(context: Context) {
                     .setTitle(song.title)
                     .setArtist(song.artistText)
                     .setAlbumTitle(song.album?.title)
-                    .setArtworkUri(hiRes(song.thumbnail)?.toUri())
+                    .setArtworkUri(song.thumbnail?.let { com.relentless.music.download.Covers.saved(it) }?.let(android.net.Uri::fromFile) ?: hiRes(song.thumbnail)?.toUri())
                     // The whole song, so the service can remember it in history even with the app closed.
                     .setExtras(android.os.Bundle().apply { putString("song", kotlinx.serialization.json.Json.encodeToString(Song.serializer(), song)) })
                     .build(),

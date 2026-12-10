@@ -20,7 +20,8 @@ class NetworkState(context: Context) {
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                 set(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED), "caps")
             }
-            override fun onLost(network: Network) = set(check(), "lost")
+            // For the default network this means none is left. Asking the system here can still describe the lost one.
+            override fun onLost(network: Network) = set(false, "lost")
         })
     }
 

@@ -120,7 +120,7 @@ fun SelectionBar(sel: Selection, songs: List<Song>, extra: List<SelectionAction>
 }
 
 @Composable
-private fun BarAction(icon: Int, label: Int, onClick: () -> Unit) {
+internal fun BarAction(icon: Int, label: Int, onClick: () -> Unit) {
     Column(
         Modifier.clip(RoundedCornerShape(Radius.sm)).clickable(onClick = onClick).padding(horizontal = Space.xs, vertical = Space.xxs),
         horizontalAlignment = Alignment.CenterHorizontally,

@@ -44,6 +44,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.relentless.music.AppGraph
 import com.relentless.music.R
+import com.relentless.music.data.library.Playlists
+import com.relentless.music.data.library.byLastPlayed
 import com.relentless.music.data.model.PlaylistItem
 import com.relentless.music.data.model.Song
 import com.relentless.music.ui.Nav
@@ -128,34 +130,57 @@ private fun MenuRow(icon: Int, label: Int, onClick: () -> Unit) {
     }
 }
 
-/** The channel's own playlists; tapping one adds the songs to it. */
+/**
+ * The channel's own playlists, last played from first. Tapping one adds the songs to it; a long-press picks several
+ * to add to at once.
+ */
 @Composable
 internal fun PlaylistPicker(songIds: List<String>, done: () -> Unit) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val load = rememberLoad("own-playlists") {
+    val account by AppGraph.accounts.state.collectAsState()
+    val load = rememberLoad("own-playlists:${account.dataSyncId}:${account.authUser}", Playlists.listVersion) {
         // Only playlists the channel made can take songs; "Liked music" and saved ones can't.
         AppGraph.ytm.libraryPlaylists().filterIsInstance<PlaylistItem>().filter { !it.isMix && it.id.removePrefix("VL") != "LM" }
     }
+    val played by AppGraph.played.at.collectAsState()
+    val sel = rememberSelection()
+
+    // On the app's scope: closing the sheet mustn't stop it.
+    fun add(targets: List<PlaylistItem>) {
+        done()
+        AppGraph.scope.launch {
+            val failed = targets.mapNotNull { p -> runCatching { Playlists.add(p.id, songIds) }.exceptionOrNull() }
+            val app = AppGraph.app
+            SongMenu.notice(
+                when {
+                    failed.isNotEmpty() -> app.getString(R.string.add_failed, failed.first().message ?: "")
+                    targets.size == 1 -> app.getString(R.string.added_to_playlist, targets[0].title)
+                    else -> app.resources.getQuantityString(R.plurals.added_to_playlists, targets.size, targets.size)
+                },
+            )
+        }
+    }
+
     Text(stringResource(R.string.your_playlists), style = Rl.type.title, color = Rl.colors.ink, modifier = Modifier.padding(horizontal = Space.md, vertical = Space.xs))
     when (val st = load.state) {
         Load.Loading -> Box(Modifier.fillMaxWidth().padding(Space.lg), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = Rl.colors.greenDeep, modifier = Modifier.size(28.dp))
         }
         is Load.Failed -> FailedState(st, load::reload)
-        is Load.Ready<List<PlaylistItem>> -> if (st.value.isEmpty()) {
-            Text(stringResource(R.string.no_own_playlists), style = Rl.type.body, color = Rl.colors.inkMuted, modifier = Modifier.padding(Space.md))
-        } else LazyColumn(Modifier.heightIn(max = 420.dp)) {
-            items(st.value, key = { it.id }) { p ->
-                ItemRow(p) {
-                    scope.launch {
-                        val r = runCatching { AppGraph.ytm.addToPlaylist(p.id, songIds) }
-                        SongMenu.notice(
-                            r.fold({ ctx.getString(R.string.added_to_playlist, p.title) }, { ctx.getString(R.string.add_failed, it.message ?: "") }),
-                        )
-                        done()
-                    }
+        is Load.Ready<List<PlaylistItem>> -> {
+            val list = st.value.filter { it.id.removePrefix("VL") !in Playlists.deleted }.byLastPlayed(played) { it.id }
+            if (list.isEmpty()) {
+                Text(stringResource(R.string.no_own_playlists), style = Rl.type.body, color = Rl.colors.inkMuted, modifier = Modifier.padding(Space.md))
+            } else LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                items(list, key = { it.id }) { p ->
+                    ItemRow(p, selected = sel.state(p.id), onLongClick = { sel.toggle(p.id) }) { if (sel.active) sel.toggle(p.id) else add(listOf(p)) }
                 }
+            }
+            if (sel.active) {
+                PrimaryButton(
+                    androidx.compose.ui.res.pluralStringResource(R.plurals.add_to_playlists, sel.ids.size, sel.ids.size),
+                    { add(list.filter { it.id in sel }) },
+                    Modifier.padding(horizontal = Space.md, vertical = Space.xs),
+                )
             }
         }
     }

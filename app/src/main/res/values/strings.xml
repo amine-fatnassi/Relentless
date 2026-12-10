@@ -45,6 +45,28 @@
     <string name="downloading">Downloading %1$d%%</string>
     <string name="download_failed">Download failed. Tap to try again.</string>
     <string name="remove_download">Remove download</string>
+    <string name="cancel_download">Cancel download</string>
+    <string name="delete">Delete</string>
+    <string name="keep">Keep</string>
+    <string name="delete_playlist">Delete playlist</string>
+    <plurals name="delete_playlists_title">
+        <item quantity="one">Delete %1$d playlist?</item>
+        <item quantity="other">Delete %1$d playlists?</item>
+    </plurals>
+    <string name="delete_playlists_body">Your own playlists are deleted from YouTube Music for good. Playlists by others only leave your library. Downloaded songs stay on your phone.</string>
+    <plurals name="playlists_deleted">
+        <item quantity="one">%1$d playlist removed</item>
+        <item quantity="other">%1$d playlists removed</item>
+    </plurals>
+    <string name="delete_failed">Couldn\'t delete. %1$s</string>
+    <plurals name="add_to_playlists">
+        <item quantity="one">Add to %1$d playlist</item>
+        <item quantity="other">Add to %1$d playlists</item>
+    </plurals>
+    <plurals name="added_to_playlists">
+        <item quantity="one">Added to %1$d playlist</item>
+        <item quantity="other">Added to %1$d playlists</item>
+    </plurals>
 
     <string name="login_title">Sign in to YouTube</string>
     <string name="login_finishing">Signing you in…</string>
@@ -220,5 +242,5 @@
         <item quantity="other">%1$d not downloaded</item>
     </plurals>
     <string name="offline_last_state">No internet. Showing your music as it was last time you were online.</string>
-    <string name="offline_not_downloaded">No internet, and this isn\'t downloaded, so it can\'t play right now.</string>
+    <string name="offline_not_downloaded">You\'re offline. You can\'t play this, it isn\'t downloaded.</string>
 </resources>

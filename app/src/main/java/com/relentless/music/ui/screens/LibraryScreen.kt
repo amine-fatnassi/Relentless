@@ -34,6 +34,9 @@ import androidx.compose.ui.unit.dp
 import com.relentless.music.AppGraph
 import com.relentless.music.R
 import com.relentless.music.data.model.BrowseItem
+import com.relentless.music.data.model.PlaylistItem
+import com.relentless.music.data.library.Playlists
+import com.relentless.music.ui.components.rememberSelection
 import com.relentless.music.data.model.Song
 import com.relentless.music.ui.Nav
 import com.relentless.music.ui.Route
@@ -57,7 +60,9 @@ private val sections = listOf(R.string.library_playlists, R.string.library_liked
 @Composable
 fun LibraryScreen(nav: Nav) {
     val account by AppGraph.accounts.state.collectAsState()
-    if (!account.signedIn) {
+    // Offline the library is what's downloaded, which needs no account.
+    val online by AppGraph.network.online.collectAsState()
+    if (!account.signedIn && online) {
         EmptyState(
             R.drawable.ic_library, stringResource(R.string.library_empty_title), stringResource(R.string.library_empty_body),
             action = stringResource(R.string.sign_in), onAction = { nav.open(Route.Login) },
@@ -75,22 +80,42 @@ fun LibraryScreen(nav: Nav) {
                 Text(stringResource(R.string.library_title), style = Rl.type.headline, color = Rl.colors.ink)
                 if (account.name.isNotBlank()) Text(account.name, style = Rl.type.bodySm, color = Rl.colors.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            IconButton(onClick = { signOutEverywhere(ctx) }) {
+            if (account.signedIn) IconButton(onClick = { signOutEverywhere(ctx) }) {
                 Icon(painterResource(R.drawable.ic_logout), stringResource(R.string.sign_out), tint = Rl.colors.inkMuted)
             }
         }
-        SecondaryButton(stringResource(R.string.switch_channel), { nav.open(Route.Channels) }, Modifier.padding(horizontal = Space.md), icon = R.drawable.ic_swap)
+        if (account.signedIn) SecondaryButton(stringResource(R.string.switch_channel), { nav.open(Route.Channels) }, Modifier.padding(horizontal = Space.md), icon = R.drawable.ic_swap)
         LazyRow(contentPadding = PaddingValues(horizontal = Space.md, vertical = Space.sm), horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
             items(sections.size) { i -> Chip(stringResource(sections[i]), i == section) { section = i } }
         }
         val key = "${account.cookie.hashCode()}:${account.dataSyncId}:${account.authUser}"
-        if (section == 1) LikedSongs(key) else LibraryList(key, section, nav)
+        when {
+            section == 1 -> LikedSongs(key)
+            online -> LibraryList(key, section, nav)
+            else -> DownloadedList(section, nav)
+        }
+    }
+}
+
+/** The downloaded playlists, albums or artists, shown in place of YouTube's lists while offline. */
+@Composable
+private fun DownloadedList(section: Int, nav: Nav) {
+    val all by AppGraph.downloads.all.collectAsState()
+    val saved by AppGraph.saved.all.collectAsState()
+    val played by AppGraph.played.at.collectAsState()
+    val list = remember(all, saved, played, section) {
+        val kind = when (section) { 0 -> "playlist"; 2 -> "album"; else -> "artist" }
+        groups(kind, all.values.filter { it.done }.map { it.song }, all, played)
+    }
+    if (list.isEmpty()) EmptyState(R.drawable.ic_download, stringResource(R.string.downloads_empty_title), stringResource(R.string.downloads_empty_body))
+    else LazyColumn(Modifier.fillMaxSize()) {
+        items(list, key = { it.key }, contentType = { "group" }) { g -> GroupRow(g) { nav.open(Route.Downloaded(g.key)) } }
     }
 }
 
 @Composable
 private fun LikedSongs(key: String) {
-    val load = rememberLoad("liked:$key") { AppGraph.ytm.likedSongs() }
+    val load = rememberLoad("liked:$key", Playlists.version("LM")) { AppGraph.ytm.likedSongs() }
     val downloads by AppGraph.downloads.all.collectAsState()
     val playing by AppGraph.player.state.collectAsState()
     when (val s = load.state) {
@@ -106,7 +131,7 @@ private fun LikedSongs(key: String) {
 
 @Composable
 private fun LibraryList(key: String, section: Int, nav: Nav) {
-    val load = rememberLoad("library:$section:$key") {
+    val load = rememberLoad("library:$section:$key", if (section == 0) Playlists.listVersion else 0) {
         when (section) {
             0 -> AppGraph.ytm.libraryPlaylists()
             2 -> AppGraph.ytm.libraryAlbums()
@@ -119,11 +144,25 @@ private fun LibraryList(key: String, section: Int, nav: Nav) {
         is Load.Failed -> FailedState(s, load::reload)
         is Load.Ready<List<BrowseItem>> -> {
             // Playlists and albums played from last come first; artists keep YouTube's order.
-            val list = remember(s.value, played, section) {
-                if (section == 0 || section == 2) s.value.byLastPlayed(played) { it.id } else s.value
+            val deleted = Playlists.deleted.toList()
+            val list = remember(s.value, played, section, deleted) {
+                val left = s.value.filter { it.id.removePrefix("VL") !in deleted }
+                if (section == 0 || section == 2) left.byLastPlayed(played) { it.id } else left
             }
-            if (list.isEmpty()) Nothing() else LazyColumn(Modifier.fillMaxSize()) {
-                items(list, key = { it.id }, contentType = { "row" }) { item -> ItemRow(item) { nav.item(item) } }
+            // A long-press picks playlists. Liked music and saved episodes are YouTube's own: not picked.
+            val sel = rememberSelection(section)
+            fun pickable(item: BrowseItem) = section == 0 && item is PlaylistItem && !item.isMix && item.id.removePrefix("VL") !in setOf("LM", "SE")
+            if (list.isEmpty()) Nothing() else Column(Modifier.fillMaxSize()) {
+                LazyColumn(Modifier.weight(1f)) {
+                    items(list, key = { it.id }, contentType = { "row" }) { item ->
+                        ItemRow(
+                            item,
+                            selected = if (pickable(item)) sel.state(item.id) else null,
+                            onLongClick = if (pickable(item)) ({ sel.toggle(item.id) }) else null,
+                        ) { if (!sel.active) nav.item(item) else if (pickable(item)) sel.toggle(item.id) }
+                    }
+                }
+                PlaylistSelectionBar(sel, list.filter(::pickable))
             }
         }
     }

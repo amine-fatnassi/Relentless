@@ -22,6 +22,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -69,6 +71,12 @@ class Downloads(private val context: Context) {
             }
         })
         loadAll()
+        // Covers of everything saved are kept too: new downloads, and older ones the next time there's a connection.
+        scope.launch {
+            combine(AppGraph.network.online, _all, AppGraph.saved.all) { online, all, saved ->
+                if (online) (all.values.map { it.song.thumbnail } + saved.map { it.thumbnail }).filterNotNull().distinct() else emptyList()
+            }.distinctUntilChanged().collect { withContext(Dispatchers.IO) { Covers.keep(it) } }
+        }
     }
 
     private fun entry(d: Download): DownloadEntry? {
@@ -138,6 +146,20 @@ class Downloads(private val context: Context) {
     }
 
     fun remove(id: String) = DownloadService.sendRemoveDownload(context, RelDownloadService::class.java, id, false)
+
+    /**
+     * Stops a playlist or album part way. Songs already saved stay; with none saved, it leaves Downloads altogether.
+     * A song another saved list also has is left to carry on.
+     */
+    fun cancel(collectionId: String) {
+        val key = collectionId.removePrefix("VL")
+        val lists = AppGraph.saved.all.value
+        val mine = lists.firstOrNull { it.id.removePrefix("VL") == key } ?: return
+        val shared = lists.filter { it.id != mine.id }.flatMap { it.songIds }.toSet()
+        val saved = mine.songIds.filter { _all.value[it]?.done == true }.toSet()
+        mine.songIds.filter { it !in saved && it !in shared }.forEach(::remove)
+        if (saved.isEmpty()) AppGraph.saved.remove(mine.id)
+    }
 
     /** Tries a failed download again (with a fresh link). */
     fun retry(song: Song) {

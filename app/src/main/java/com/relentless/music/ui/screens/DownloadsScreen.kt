@@ -72,7 +72,7 @@ data class DownloadGroup(
 }
 
 /** The downloads grouped three ways, from the songs actually saved (so all of it works offline). */
-private fun groups(kind: String, done: List<Song>, entries: Map<String, DownloadEntry>, played: Map<String, Long> = emptyMap()): List<DownloadGroup> = when (kind) {
+internal fun groups(kind: String, done: List<Song>, entries: Map<String, DownloadEntry>, played: Map<String, Long> = emptyMap()): List<DownloadGroup> = when (kind) {
     "playlist", "album" -> {
         val album = kind == "album"
         // The one played from last first, then newest saved.
@@ -205,6 +205,16 @@ fun DownloadedGroupScreen(key: String, nav: Nav) {
         // A saved playlist or album lists every song, the ones that didn't download too (tap one to try again).
         val source = g.key.takeIf { it.startsWith("playlist:") || it.startsWith("album:") }?.substringAfter(':')
         PlayButtons(g.songs, source)
+        if (source != null && g.entries.any { it.active }) {
+            SecondaryButton(
+                stringResource(R.string.cancel_download),
+                {
+                    AppGraph.downloads.cancel(source)
+                    if (g.songs.isEmpty()) nav.back() // nothing saved: the page goes with it
+                },
+                Modifier.padding(horizontal = Space.md, vertical = Space.xs), icon = R.drawable.ic_close,
+            )
+        }
         SongList(g.entries.ifEmpty { g.songs.mapNotNull { all[it.id] } }, g.songs, source)
     }
 }
@@ -255,7 +265,7 @@ private fun SongList(entries: List<DownloadEntry>, done: List<Song>, source: Str
 }
 
 @Composable
-private fun GroupRow(g: DownloadGroup, onClick: () -> Unit) {
+internal fun GroupRow(g: DownloadGroup, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 72.dp).clickable(onClick = onClick).padding(horizontal = Space.md, vertical = Space.xs),
         verticalAlignment = Alignment.CenterVertically,
