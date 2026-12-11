@@ -14,6 +14,7 @@ import com.relentless.music.data.model.SongItem
 import com.relentless.music.data.model.YtChannel
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -23,12 +24,17 @@ import kotlinx.serialization.json.put
 import java.util.Locale
 
 enum class SearchFilter(val params: String?) {
+    /** Everything: songs, videos, artists… under YouTube's own top result. */
+    ALL(null),
     SONGS("EgWKAQIIAWoMEA4QChADEAQQCRAF"),
     VIDEOS("EgWKAQIQAWoMEA4QChADEAQQCRAF"),
     ALBUMS("EgWKAQIYAWoMEA4QChADEAQQCRAF"),
     ARTISTS("EgWKAQIgAWoMEA4QChADEAQQCRAF"),
     PLAYLISTS("EgeKAQQoAEABagwQDhAKEAMQBBAJEAU="),
 }
+
+/** One batch of search results; [next] fetches the following one (the filtered kinds only). */
+data class SearchPage(val items: List<BrowseItem>, val next: String?)
 
 /** The YouTube Music operations the app uses, built on [InnerTube]. */
 class YouTubeMusic(private val api: InnerTube) {
@@ -65,12 +71,35 @@ class YouTubeMusic(private val api: InnerTube) {
         return HomeFeed(Parser.shelves(res), Parser.continuation(res.obj("continuationContents") ?: res.obj("contents")))
     }
 
-    suspend fun search(query: String, filter: SearchFilter): List<BrowseItem> {
-        val res = api.postAnonymous("search", buildJsonObject {
+    private var lastHits: Shelf? = null
+
+    /**
+     * "Today's hits" is a shelf of the signed-out US home, where YouTube swaps shelves from one request to the next.
+     * shortcut: asked until it comes up (about one time in four); keep it on disk if the requests start to matter.
+     */
+    suspend fun todaysHits(): Shelf? {
+        repeat(10) {
+            val res = api.postAnonymous("browse", buildJsonObject { put("browseId", "FEmusic_home") }, us = true)
+            Parser.shelves(res).firstOrNull { it.title.equals("Today's hits", ignoreCase = true) }?.let { lastHits = it; return it }
+        }
+        return lastHits
+    }
+
+    suspend fun search(query: String, filter: SearchFilter): SearchPage = searchPage(
+        api.postAnonymous("search", buildJsonObject {
             put("query", query)
             filter.params?.let { put("params", it) }
-        })
-        return res.findAll("musicResponsiveListItemRenderer").mapNotNull { Parser.responsive(it) }
+        }),
+    )
+
+    suspend fun searchMore(token: String): SearchPage =
+        searchPage(api.postAnonymous("search", query = "&ctoken=$token&continuation=$token&type=next"))
+
+    private fun searchPage(res: JsonObject): SearchPage {
+        // The top result is a card of its own, not a row: without it the very thing searched for can be missing.
+        val top = (res.findFirst("musicCardShelfRenderer") as? JsonObject)?.let(Parser::card)
+        val rows = res.findAll("musicResponsiveListItemRenderer").mapNotNull { Parser.responsive(it) }
+        return SearchPage((listOfNotNull(top) + rows).distinctBy { it.id }, Parser.continuation(res))
     }
 
     suspend fun searchSuggestions(query: String): List<String> {
@@ -185,6 +214,16 @@ class YouTubeMusic(private val api: InnerTube) {
         }
     }
 
+    /** A new private playlist, with [videoIds] already in it; returns its id. */
+    suspend fun createPlaylist(title: String, videoIds: List<String>): String {
+        val res = api.post("playlist/create", buildJsonObject {
+            put("title", title)
+            put("privacyStatus", "PRIVATE")
+            if (videoIds.isNotEmpty()) putJsonArray("videoIds") { videoIds.forEach { add(JsonPrimitive(it)) } }
+        })
+        return res.str("playlistId") ?: throw java.io.IOException("YouTube Music didn't create it")
+    }
+
     suspend fun deletePlaylist(playlistId: String) {
         val res = api.post("playlist/delete", buildJsonObject { put("playlistId", playlistId.removePrefix("VL")) })
         val status = res.str("status")
@@ -212,7 +251,7 @@ class YouTubeMusic(private val api: InnerTube) {
         if (type != null && type != "MUSIC_VIDEO_TYPE_ATV") return videoId
         // Not linked (often signed out): search the videos for this very song by its artist.
         val song = own?.let { Parser.panelVideo(it) } ?: return null
-        return matchVideo(song, search("${song.title} ${song.artists.firstOrNull()?.name.orEmpty()}", SearchFilter.VIDEOS).filterIsInstance<SongItem>().map { it.song })
+        return matchVideo(song, search("${song.title} ${song.artists.firstOrNull()?.name.orEmpty()}", SearchFilter.VIDEOS).items.filterIsInstance<SongItem>().map { it.song })
     }
 
     /**

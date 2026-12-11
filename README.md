@@ -41,6 +41,7 @@
 - **The whole YouTube Music catalogue:** songs, albums, artists, playlists, mixes and music videos.
 - **Background playback**, with media notification and lock-screen controls (Media3 `MediaSessionService`).
 - **Player, laid out like YouTube Music**
+  - Tap a **singer's name** to open their page.
   - A **Song / Video** switch at the top. The cover and the music video share the same square; the video plays muted, kept in step with the audio.
   - **Swipe the cover sideways** to skip to the next or previous song; **swipe down** anywhere to close the player.
   - A slim progress bar you can tap or drag; the handle grows and the time follows your finger.
@@ -52,11 +53,15 @@
   - The sheet follows your finger and keeps the speed of a flick; pull down from the top of a list to close it.
 - **Synced lyrics:** YouTube Music's own lyrics first, then [LRCLIB](https://lrclib.net), then plain text. Lyrics are cached on the phone.
 - **Search like YouTube Music**
+  - Results open on **All** (YouTube's top result first, videos included); the Songs, Videos and other filters keep loading as you scroll.
   - With nothing typed, it shows your recent searches and songs recommended from what you've been playing.
   - While you type, matching past searches and YouTube's suggestions; the ↖ arrow copies one into the box. Search history stays on the phone.
 - **Pick several songs at once:** long-press a song in a playlist, album, artist page or Downloads, tap more, then Play next, Queue, Download, Add to playlist or Remove them together. With one song picked, *More* opens its full menu (Start radio, Go to artist, …).
 - **Edit your own playlists:** drag the ≡ handle to reorder songs, or remove songs (pick them and *Remove*, or *Remove from playlist* in a song's menu, also from the player while it plays). Changes show at once and keep saving to YouTube Music even if you leave the page right away.
-- **Manage playlists:** long-press playlists in Library to pick several, then play, download or delete them. Your own are deleted from YouTube Music (after asking); others only leave your library.
+- **Manage playlists:** long-press a playlist for its menu (play, shuffle, queue, download, delete); *Select several* picks more to play, download or delete together. Your own are deleted from YouTube Music (after asking); others only leave your library.
+- **Home like YouTube Music:** songs in swipeable columns with *Play all*, your library as big playable cards, and *Today's hits*.
+- **Search your library**, and **pull down to refresh** Home, Library, albums, playlists and artist pages.
+- **New playlist:** create a private playlist from Library, or from *Add to playlist* with the songs already in it.
 - **Add to playlist:** long-press in the list to add to several playlists at once.
 - **Last played first:** the playlist or album you last played from moves to the top of your Library, Downloads and *Add to playlist* lists.
 

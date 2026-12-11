@@ -37,6 +37,11 @@ object Playlists {
         changed(playlistId)
     }
 
+    suspend fun create(title: String, videoIds: List<String> = emptyList()) {
+        val id = AppGraph.playlistEdits.withLock { AppGraph.ytm.createPlaylist(title, videoIds) }
+        changed(id)
+    }
+
     /**
      * Deletes the channel's own playlist for good; someone else's only leaves the library. Songs already downloaded
      * stay on the phone.

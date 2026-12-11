@@ -56,7 +56,8 @@ data class ArtistItem(
     override val id: String, override val title: String, override val subtitle: String, override val thumbnail: String?,
 ) : BrowseItem
 
-data class Shelf(val title: String, val items: List<BrowseItem>, val rows: Boolean = false)
+/** [more] is the page its header leads to: the same in every language, unlike [title]. */
+data class Shelf(val title: String, val items: List<BrowseItem>, val rows: Boolean = false, val more: String? = null)
 
 data class HomeFeed(val shelves: List<Shelf>, val continuation: String?)
 

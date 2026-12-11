@@ -56,6 +56,7 @@ import com.relentless.music.ui.components.Artwork
 import com.relentless.music.ui.components.FailedState
 import com.relentless.music.ui.components.Load
 import com.relentless.music.ui.components.PrimaryButton
+import com.relentless.music.ui.components.Refreshable
 import com.relentless.music.ui.components.SecondaryButton
 import com.relentless.music.ui.components.ShelfView
 import com.relentless.music.ui.components.SkeletonBlock
@@ -93,13 +94,13 @@ fun CollectionScreen(id: String, album: Boolean, nav: Nav) {
                 }
                 val edit = if (!album && page.owned) PlaylistEdit(page, onChanged = load::replace, reload = load::reload) else null
                 val source = if (album) id else page.id
-                SongList(page.songs, after = { if (!album) suggestions(page) }, playlist = edit, source = source) {
+                Refreshable(load.refreshing, load::refresh) { SongList(page.songs, after = { if (!album) suggestions(page) }, playlist = edit, source = source) {
                     PageHeader(page.thumbnail, page.title, source, saveAll, page.subtitle.let { sub ->
                         // Playlists already say how many songs they have; albums don't.
                         if (Regex("\\b${page.songs.size}\\b").containsMatchIn(sub)) sub
                         else listOf(sub, pluralStringResource(R.plurals.songs_count, page.songs.size, page.songs.size)).filter { it.isNotBlank() }.joinToString(" • ")
                     }, page.songs, round = false)
-                }
+                } }
             }
         }
     }
@@ -116,9 +117,11 @@ fun ArtistScreen(id: String, nav: Nav) {
             is Load.Failed -> FailedState(s, load::reload)
             is Load.Ready<ArtistPage> -> {
                 val page = s.value
-                SongList(page.songs, after = {
-                    items(page.shelves, key = { it.title }) { ShelfView(it, nav::item, downloads) }
-                }) { PageHeader(page.thumbnail, page.name, "", { page.songs.forEach(AppGraph.downloads::download) }, "", page.songs, round = true) }
+                Refreshable(load.refreshing, load::refresh) {
+                    SongList(page.songs, after = {
+                        items(page.shelves, key = { it.title }) { ShelfView(it, nav::item, downloads) }
+                    }) { PageHeader(page.thumbnail, page.name, "", { page.songs.forEach(AppGraph.downloads::download) }, "", page.songs, round = true) }
+                }
             }
         }
     }
@@ -139,7 +142,7 @@ private fun PageHeader(cover: String?, title: String, savedId: String, downloadA
             val saved = com.relentless.music.ui.components.savedCollection(savedId)
             AppGraph.downloads.all.collectAsState().value
             val progress = saved?.let { AppGraph.downloads.progressOf(songs.map { s -> s.id }) }
-            Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.sm), verticalAlignment = Alignment.CenterVertically) {
                 PrimaryButton(stringResource(R.string.play), { AppGraph.player.play(songs); if (savedId.isNotBlank()) AppGraph.played.played(savedId) })
                 // Once downloading, the button follows it: songs done so far with a ring, then Downloaded.
                 val total = songs.count { !it.isLocal }

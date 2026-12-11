@@ -4,6 +4,11 @@ import android.text.format.Formatter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.draw.clip
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -42,6 +47,10 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import com.relentless.music.ui.components.SongMenu
 import com.relentless.music.AppGraph
 import com.relentless.music.R
 import com.relentless.music.data.model.Song
@@ -51,7 +60,7 @@ import com.relentless.music.ui.Route
 import com.relentless.music.ui.components.Artwork
 import com.relentless.music.ui.components.Chip
 import com.relentless.music.ui.components.EmptyState
-import com.relentless.music.ui.components.PrimaryButton
+import com.relentless.music.ui.components.Refreshable
 import com.relentless.music.ui.components.SecondaryButton
 import com.relentless.music.ui.components.SectionHeader
 import com.relentless.music.ui.components.SongRow
@@ -173,8 +182,16 @@ private fun DeviceSongs(query: String) {
     if (list.isEmpty()) { Text(stringResource(R.string.device_empty), style = Rl.type.body, color = Rl.colors.inkMuted, modifier = Modifier.padding(Space.md)); return }
     PlayButtons(shown)
     val sel = com.relentless.music.ui.components.rememberSelection()
+    var refreshing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.weight(1f)) {
+        Box(Modifier.weight(1f)) {
+        Refreshable(refreshing, {
+            refreshing = true
+            // The read can be instant: the circle stays long enough to be seen (and to know to go away).
+            scope.launch { local.refresh(); delay(400); refreshing = false }
+        }) {
+        LazyColumn(Modifier.fillMaxSize()) {
             items(shown, key = { it.id }, contentType = { "song" }) { s ->
                 SongRow(
                     s, onClick = { if (sel.active) sel.toggle(s.id) else AppGraph.player.play(shown, shown.indexOf(s)) },
@@ -182,6 +199,8 @@ private fun DeviceSongs(query: String) {
                 )
             }
             item { Spacer(Modifier.height(Space.lg)) }
+        }
+        }
         }
         com.relentless.music.ui.components.SelectionBar(sel, shown)
     }
@@ -204,7 +223,7 @@ fun DownloadedGroupScreen(key: String, nav: Nav) {
         }
         // A saved playlist or album lists every song, the ones that didn't download too (tap one to try again).
         val source = g.key.takeIf { it.startsWith("playlist:") || it.startsWith("album:") }?.substringAfter(':')
-        PlayButtons(g.songs, source)
+        PlayButtons(g.songs, source, centered = true)
         if (source != null && g.entries.any { it.active }) {
             SecondaryButton(
                 stringResource(R.string.cancel_download),
@@ -219,12 +238,46 @@ fun DownloadedGroupScreen(key: String, nav: Nav) {
     }
 }
 
+/**
+ * Play and shuffle. Under a group's cover ([centered]) a big play button sits in the middle with shuffle and queue
+ * balancing it; over a plain list they're a slim row, at the end, above the rows' own marks.
+ */
 @Composable
-private fun PlayButtons(songs: List<Song>, source: String? = null) {
+private fun PlayButtons(songs: List<Song>, source: String? = null, centered: Boolean = false) {
     if (songs.isEmpty()) return
-    Row(Modifier.padding(horizontal = Space.md, vertical = Space.xs), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-        PrimaryButton(stringResource(R.string.play), { AppGraph.player.play(songs); source?.let(AppGraph.played::played) })
-        SecondaryButton(stringResource(R.string.shuffle), { AppGraph.player.play(songs.shuffled()); source?.let(AppGraph.played::played) })
+    val c = Rl.colors
+    val ctx = LocalContext.current
+    fun play(list: List<Song>) { AppGraph.player.play(list); source?.let(AppGraph.played::played) }
+    val shuffle = @Composable { RoundButton(R.drawable.ic_shuffle, R.string.shuffle, 48.dp, c.surfaceAlt, c.ink) { play(songs.shuffled()) } }
+    val main = @Composable { size: Dp -> RoundButton(R.drawable.ic_play, R.string.play, size, c.green, c.onGreen) { play(songs) } }
+    if (centered) Row(
+        Modifier.fillMaxWidth().padding(vertical = Space.xs),
+        horizontalArrangement = Arrangement.spacedBy(Space.lg, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        shuffle()
+        main(68.dp)
+        RoundButton(R.drawable.ic_queue_add, R.string.add_to_queue, 48.dp, c.surfaceAlt, c.ink) {
+            // With nothing playing, queueing is just playing.
+            if (AppGraph.player.state.value.song == null) play(songs)
+            else { songs.forEach(AppGraph.player::addToQueue); SongMenu.notice(ctx.getString(R.string.added_to_queue)) }
+        }
+    } else Row(
+        Modifier.fillMaxWidth().padding(horizontal = Space.md, vertical = Space.xxs),
+        horizontalArrangement = Arrangement.spacedBy(Space.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // Both lists that use this row are newest first.
+        Text(stringResource(R.string.recently_added), style = Rl.type.label, color = c.inkMuted, modifier = Modifier.weight(1f))
+        shuffle()
+        main(48.dp)
+    }
+}
+
+@Composable
+private fun RoundButton(icon: Int, label: Int, size: Dp, fill: Color, tint: Color, onClick: () -> Unit) {
+    Box(Modifier.size(size).clip(CircleShape).background(fill).clickable(role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(painterResource(icon), stringResource(label), tint = tint, modifier = Modifier.size(size * 0.5f))
     }
 }
 

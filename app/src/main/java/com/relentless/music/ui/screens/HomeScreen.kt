@@ -25,7 +25,10 @@ import com.relentless.music.R
 import com.relentless.music.data.model.Shelf
 import com.relentless.music.ui.Nav
 import com.relentless.music.ui.components.FailedState
+import com.relentless.music.ui.components.LIBRARY_PAGE
+import com.relentless.music.ui.components.LibraryCards
 import com.relentless.music.ui.components.Load
+import com.relentless.music.ui.components.Refreshable
 import com.relentless.music.ui.components.SectionHeader
 import com.relentless.music.ui.components.ShelfSkeleton
 import com.relentless.music.ui.components.ShelfView
@@ -34,17 +37,33 @@ import com.relentless.music.ui.components.SongRowSkeleton
 import com.relentless.music.ui.components.rememberLoad
 import com.relentless.music.ui.theme.Space
 
-/** YouTube Music's home feed for the channel in use (a general one signed out), two pages of it. */
+/** YouTube Music's home feed for the channel in use (a general one signed out), all its pages. */
 @Composable
-fun HomeScreen(nav: Nav) {
+fun HomeScreen(nav: Nav, openLibrary: () -> Unit) {
     val account by AppGraph.accounts.state.collectAsState()
     val downloads by AppGraph.downloads.all.collectAsState()
     val playing by AppGraph.player.state.collectAsState()
-    // The first page shows (and ends the launch animation) as soon as it's here; the second fills in under it.
+    // The first page shows (and ends the launch animation) as soon as it's here; the rest fill in under it.
     val load = rememberLoad("home:${account.cookie.hashCode()}:${account.dataSyncId}:${account.authUser}") { AppGraph.homeFirstPage() }
     val token = (load.state as? Load.Ready<com.relentless.music.data.model.HomeFeed>)?.value?.continuation
-    val more = token?.let { rememberLoad("home-more:$it") { AppGraph.ytm.home(it).shelves } }
-    val moreShelves = (more?.state as? Load.Ready<List<Shelf>>)?.value.orEmpty()
+    // Page two on its own so it shows at once; the pages after it come together.
+    val second = token?.let { rememberLoad("home-more:$it") { AppGraph.ytm.home(it) } }
+    val secondFeed = (second?.state as? Load.Ready<com.relentless.music.data.model.HomeFeed>)?.value
+    val rest = secondFeed?.continuation?.let { first ->
+        rememberLoad("home-rest:$first") {
+            val all = mutableListOf<Shelf>()
+            var next: String? = first
+            var pages = 0
+            while (next != null && pages++ < 5) {
+                // A later page that fails keeps what already came.
+                val feed = runCatching { AppGraph.ytm.home(next) }.getOrNull() ?: break
+                all += feed.shelves
+                next = feed.continuation
+            }
+            all.toList()
+        }
+    }
+    val hits = rememberLoad("todays-hits") { runCatching { AppGraph.ytm.todaysHits() }.getOrNull() }
     val plays by AppGraph.history.plays.collectAsState()
     val local = remember(plays) { AppGraph.history.recent(20) }
     // Signed in, YouTube Music's own history fills in behind this phone's (it's all there is on day one).
@@ -67,12 +86,12 @@ fun HomeScreen(nav: Nav) {
             }
         }
     }
-    // What you played last, first: from this phone's history, as cards to swipe through.
+    // What you played last, first: from this phone's history, in columns of four to swipe through.
     val recentShelf = @Composable {
-        if (recent.isNotEmpty()) ShelfView(Shelf(stringResource(R.string.recently_played), recent.map { SongItem(it) }), nav::item, downloads, playing.song?.id)
+        if (recent.isNotEmpty()) ShelfView(Shelf(stringResource(R.string.recently_played), recent.map { SongItem(it) }, rows = true), nav::item, downloads, playing.song?.id)
     }
     if (load.state !is Load.Loading) AppGraph.homeReady.value = true
-    when (val s = load.state) {
+    Refreshable(load.refreshing, { load.refresh(); second?.refresh(); rest?.refresh(); ytHistory.refresh(); hits.refresh() }) { when (val s = load.state) {
         Load.Loading -> SkeletonGroup {
             LazyColumn(Modifier.fillMaxSize()) {
                 item { header() }
@@ -89,10 +108,14 @@ fun HomeScreen(nav: Nav) {
         is Load.Ready<com.relentless.music.data.model.HomeFeed> -> LazyColumn(Modifier.fillMaxSize()) {
             item(contentType = "header") { header() }
             item(contentType = "recent") { recentShelf() }
-            items((s.value.shelves + moreShelves).distinctBy { it.title + it.items.firstOrNull()?.id }, key = { it.title + it.items.firstOrNull()?.id }, contentType = { if (it.rows) "rows" else "cards" }) { shelf ->
-                ShelfView(shelf, nav::item, downloads, playing.song?.id)
+            // Today's hits goes after the first page, where YouTube's own shelves for you start.
+            val all = s.value.shelves + listOfNotNull((hits.state as? Load.Ready<Shelf?>)?.value) +
+                secondFeed?.shelves.orEmpty() + (rest?.state as? Load.Ready<List<Shelf>>)?.value.orEmpty()
+            items(all.distinctBy { it.title + it.items.firstOrNull()?.id }, key = { it.title + it.items.firstOrNull()?.id }, contentType = { if (it.rows) "rows" else "cards" }) { shelf ->
+                if (shelf.more == LIBRARY_PAGE) LibraryCards(shelf, nav, openLibrary)
+                else ShelfView(shelf, nav::item, downloads, playing.song?.id)
             }
             item { Spacer(Modifier.height(Space.lg)) }
         }
-    }
+    } }
 }

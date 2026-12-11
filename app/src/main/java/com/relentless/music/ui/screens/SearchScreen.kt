@@ -48,6 +48,9 @@ import com.relentless.music.R
 import com.relentless.music.data.model.BrowseItem
 import com.relentless.music.data.model.SongItem
 import com.relentless.music.data.yt.SearchFilter
+import com.relentless.music.data.yt.SearchPage
+import com.relentless.music.ui.components.SecondaryButton
+import androidx.compose.material3.CircularProgressIndicator
 import com.relentless.music.ui.Nav
 import com.relentless.music.ui.components.Chip
 import com.relentless.music.ui.components.EmptyState
@@ -75,7 +78,7 @@ fun SearchScreen(nav: Nav) {
     var query by rememberSaveable { mutableStateOf("") }
     var submitted by rememberSaveable { mutableStateOf("") }
     var settled by rememberSaveable { mutableStateOf("") }
-    var filter by rememberSaveable { mutableStateOf(SearchFilter.SONGS) }
+    var filter by rememberSaveable { mutableStateOf(SearchFilter.ALL) }
     val keyboard = LocalSoftwareKeyboardController.current
     val online by AppGraph.network.online.collectAsState()
     LaunchedEffect(query) {
@@ -195,6 +198,7 @@ private fun QueryRow(icon: Int, text: String, onClick: () -> Unit, trailing: @Co
 }
 
 private fun SearchFilter.label() = when (this) {
+    SearchFilter.ALL -> R.string.filter_all
     SearchFilter.SONGS -> R.string.filter_songs
     SearchFilter.VIDEOS -> R.string.filter_videos
     SearchFilter.ALBUMS -> R.string.filter_albums
@@ -210,12 +214,38 @@ private fun Results(query: String, filter: SearchFilter, nav: Nav) {
     when (val s = load.state) {
         Load.Loading -> SkeletonGroup { Column { repeat(8) { SongRowSkeleton() } } }
         is Load.Failed -> FailedState(s, load::reload)
-        is Load.Ready<List<BrowseItem>> -> if (s.value.isEmpty()) {
+        is Load.Ready<SearchPage> -> if (s.value.items.isEmpty()) {
             EmptyState(R.drawable.ic_search, stringResource(R.string.search_none_title), stringResource(R.string.search_none_body))
-        } else LazyColumn(Modifier.fillMaxSize()) {
-            items(s.value, key = { it.id }) { item ->
-                if (item is SongItem) SongRow(item.song, { nav.item(item) }, download = downloads[item.id], playing = item.id == playing.song?.id)
-                else ItemRow(item) { nav.item(item) }
+        } else {
+            // Reaching the end of the list fetches the next batch.
+            var more by remember(s.value) { mutableStateOf(emptyList<BrowseItem>()) }
+            var next by remember(s.value) { mutableStateOf(s.value.next) }
+            var failed by remember(s.value) { mutableStateOf(false) }
+            val list = remember(s.value, more) { (s.value.items + more).distinctBy { it.id } }
+            LazyColumn(Modifier.fillMaxSize()) {
+                items(list, key = { it.id }) { item ->
+                    if (item is SongItem) SongRow(item.song, { nav.item(item) }, download = downloads[item.id], playing = item.id == playing.song?.id)
+                    else ItemRow(item) { nav.item(item) }
+                }
+                val token = next
+                if (token != null) item(key = "more") {
+                    Box(Modifier.fillMaxWidth().padding(Space.md), contentAlignment = Alignment.Center) {
+                        if (failed) SecondaryButton(stringResource(R.string.retry), { failed = false }, icon = R.drawable.ic_retry)
+                        else {
+                            CircularProgressIndicator(color = Rl.colors.greenDeep, modifier = Modifier.size(28.dp))
+                            LaunchedEffect(token) {
+                                try {
+                                    val page = AppGraph.ytm.searchMore(token)
+                                    more = more + page.items
+                                    next = page.next.takeIf { page.items.isNotEmpty() }
+                                } catch (e: Exception) {
+                                    if (e is kotlinx.coroutines.CancellationException) throw e
+                                    failed = true
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

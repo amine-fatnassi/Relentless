@@ -118,9 +118,9 @@ private fun AppShell() {
     val playing by AppGraph.player.state.collectAsState()
     val nav = remember { Nav(open = { stack.add(it.encode()) }, back = { stack.removeLastOrNull() }) }
     val tabs = listOf(
-        TabItem(stringResource(R.string.tab_home), R.drawable.ic_home),
+        TabItem(stringResource(R.string.tab_home), R.drawable.ic_home, R.drawable.ic_home_outline),
         TabItem(stringResource(R.string.tab_search), R.drawable.ic_search),
-        TabItem(stringResource(R.string.tab_library), R.drawable.ic_library),
+        TabItem(stringResource(R.string.tab_library), R.drawable.ic_library, R.drawable.ic_library_outline),
         TabItem(stringResource(R.string.tab_downloads), R.drawable.ic_download),
         TabItem(stringResource(R.string.tab_stats), R.drawable.ic_stats),
     )
@@ -143,7 +143,7 @@ private fun AppShell() {
             Box(Modifier.weight(1f).then(if (online) Modifier.windowInsetsPadding(WindowInsets.statusBars) else Modifier)) {
                 Crossfade(tab, animationSpec = tween(Motion.BASE, easing = Motion.EaseOut), label = "tabs") { t ->
                     when (t) {
-                        0 -> HomeScreen(nav)
+                        0 -> HomeScreen(nav) { tab = 2 }
                         1 -> SearchScreen(nav)
                         2 -> LibraryScreen(nav)
                         3 -> DownloadsScreen(nav)
@@ -193,6 +193,7 @@ private fun AppShell() {
             key(opens) { PlayerScreen({ playerOpen = false }, overPlayer) }
         }
         SongMenuSheet(overPlayer)
+        com.relentless.music.ui.screens.CollectionMenuSheet()
     }
 }
 

@@ -10,6 +10,7 @@
     <string name="search_empty_body">Search by song, album or artist.</string>
     <string name="search_none_title">Nothing found</string>
     <string name="search_none_body">Try other words, or check the spelling.</string>
+    <string name="filter_all">All</string>
     <string name="filter_songs">Songs</string>
     <string name="filter_videos">Videos</string>
     <string name="filter_albums">Albums</string>
@@ -27,6 +28,7 @@
     <string name="library_playlists">Playlists</string>
     <string name="library_albums">Albums</string>
     <string name="library_artists">Artists</string>
+    <string name="library_search_hint">Search your library</string>
     <string name="library_nothing">Nothing here yet</string>
     <string name="sign_in">Sign in</string>
     <string name="sign_out">Sign out</string>
@@ -97,6 +99,8 @@
     <!-- Tabs and pages added with stats and settings -->
     <string name="tab_stats">Stats</string>
     <string name="settings">Settings</string>
+    <string name="recently_added">Recently added</string>
+    <string name="play_all">Play all</string>
     <string name="recently_played">Recently played</string>
     <!-- Song menu -->
     <string name="add_to_queue">Add to queue</string>
@@ -241,6 +245,15 @@
         <item quantity="one">%1$d not downloaded</item>
         <item quantity="other">%1$d not downloaded</item>
     </plurals>
+    <!-- Playlist menu and new playlists -->
+    <string name="new_playlist">New playlist</string>
+    <string name="playlist_name">Name</string>
+    <string name="playlist_private">Only you can see it</string>
+    <string name="create">Create</string>
+    <string name="cancel">Cancel</string>
+    <string name="playlist_created">Created %1$s</string>
+    <string name="create_failed">Couldn\'t create the playlist: %1$s</string>
+    <string name="select_several">Select several</string>
     <string name="offline_last_state">No internet. Showing your music as it was last time you were online.</string>
     <string name="offline_not_downloaded">You\'re offline. You can\'t play this, it isn\'t downloaded.</string>
 </resources>

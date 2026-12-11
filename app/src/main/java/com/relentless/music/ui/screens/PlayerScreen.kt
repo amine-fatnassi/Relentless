@@ -67,6 +67,11 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
@@ -236,7 +241,9 @@ fun PlayerScreen(onClose: () -> Unit, nav: com.relentless.music.ui.Nav) {
                     song.title, style = Rl.type.headline, color = c.ink, maxLines = 1,
                     modifier = Modifier.fillMaxWidth().basicMarquee(),
                 )
-                Text(state.error ?: song.artistText, style = Rl.type.body, color = if (state.error != null) c.red else c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val error = state.error
+                if (error != null) Text(error, style = Rl.type.body, color = c.red, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                else ArtistLinks(song) { id -> nav.open(com.relentless.music.ui.Route.Artist(id)) }
                 Spacer(Modifier.height(Space.sm))
                 WithPosition { SeekBar(it, state.durationMs) }
                 Row(Modifier.fillMaxWidth().padding(vertical = Space.sm), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -293,6 +300,22 @@ fun PlayerScreen(onClose: () -> Unit, nav: com.relentless.music.ui.Nav) {
             }
         }
     }
+}
+
+/** The singers under the title; each one YouTube knows opens their page. */
+@Composable
+private fun ArtistLinks(song: Song, open: (String) -> Unit) {
+    // In the text's own colour: Material's link green is too faint here.
+    val plain = TextLinkStyles(SpanStyle(color = Rl.colors.inkMuted))
+    val text = buildAnnotatedString {
+        song.artists.forEachIndexed { i, a ->
+            if (i > 0) append(", ")
+            val id = a.id
+            if (id == null) append(a.name)
+            else withLink(LinkAnnotation.Clickable(id, plain) { open(id) }) { append(a.name) }
+        }
+    }
+    Text(text, style = Rl.type.body, color = Rl.colors.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(vertical = Space.xxs))
 }
 
 /** Song / Video, a two-part pill in the middle of the top bar; the chosen half is filled. */

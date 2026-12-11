@@ -87,22 +87,23 @@ class InnerTube(
         return "SAPISIDHASH ${ts}_${sha1("$ts $id $origin")}"
     }
 
-    private fun context(anonymous: Boolean): JsonObject = buildJsonObject {
+    /** [us] asks as an English-speaking visitor in the United States, for what only that feed has. */
+    private fun context(anonymous: Boolean, us: Boolean = false): JsonObject = buildJsonObject {
         putJsonObject("client") {
             put("clientName", "WEB_REMIX")
             put("clientVersion", clientVersion)
-            put("hl", hl)
-            put("gl", gl)
+            put("hl", if (us) "en" else hl)
+            put("gl", if (us) "US" else gl)
             put("platform", "DESKTOP")
             put("userAgent", USER_AGENT)
-            if (account.visitorData.isNotBlank() && !plainContext) put("visitorData", account.visitorData)
+            if (account.visitorData.isNotBlank() && !plainContext && !us) put("visitorData", account.visitorData)
         }
         putJsonObject("user") {
             if (account.signedIn && !anonymous) onBehalfOfUser()?.let { put("onBehalfOfUser", it) }
         }
     }
 
-    private fun Request.Builder.webHeaders(anonymous: Boolean): Request.Builder {
+    private fun Request.Builder.webHeaders(anonymous: Boolean, us: Boolean = false): Request.Builder {
         val a = account
         header("User-Agent", USER_AGENT)
         header("Origin", ORIGIN)
@@ -110,7 +111,7 @@ class InnerTube(
         header("X-Origin", ORIGIN)
         header("X-YouTube-Client-Name", "67")
         header("X-YouTube-Client-Version", clientVersion)
-        if (a.visitorData.isNotBlank() && !plainContext) header("X-Goog-Visitor-Id", a.visitorData)
+        if (a.visitorData.isNotBlank() && !plainContext && !us) header("X-Goog-Visitor-Id", a.visitorData)
         if (a.signedIn && !anonymous) {
             header("Cookie", a.cookie)
             authorization(a.cookie)?.let { header("Authorization", it) }
@@ -177,21 +178,21 @@ class InnerTube(
     }
 
     /** Without the account: searches (so every keystroke doesn't land in the account's search history). */
-    suspend fun postAnonymous(endpoint: String, body: JsonObject = JsonObject(emptyMap()), query: String = ""): JsonObject =
+    suspend fun postAnonymous(endpoint: String, body: JsonObject = JsonObject(emptyMap()), query: String = "", us: Boolean = false): JsonObject =
         withContext(Dispatchers.IO) {
             ensureClientVersion()
-            postOnce(endpoint, body, query, anonymous = true)
+            postOnce(endpoint, body, query, anonymous = true, us = us)
         }
 
-    private fun postOnce(endpoint: String, body: JsonObject, query: String, anonymous: Boolean): JsonObject {
+    private fun postOnce(endpoint: String, body: JsonObject, query: String, anonymous: Boolean, us: Boolean = false): JsonObject {
         val payload = buildJsonObject {
-            put("context", context(anonymous))
+            put("context", context(anonymous, us))
             body.forEach { (k, v) -> put(k, v) }
         }
         val req = Request.Builder()
             .url("$BASE$endpoint?prettyPrint=false$query")
             .post(payload.toString().toRequestBody(JSON_TYPE))
-            .webHeaders(anonymous)
+            .webHeaders(anonymous, us)
             .build()
         return http.newCall(req).execute().use { resp -> readJson(resp.code, resp.isSuccessful, resp.body.string()) }
     }

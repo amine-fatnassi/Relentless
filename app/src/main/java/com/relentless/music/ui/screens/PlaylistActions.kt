@@ -34,6 +34,22 @@ import com.relentless.music.ui.theme.Radius
 import com.relentless.music.ui.theme.Rl
 import com.relentless.music.ui.theme.Space
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
+import com.relentless.music.data.model.AlbumItem
+import com.relentless.music.data.model.PlaylistItem
+import com.relentless.music.data.model.SongItem
+import com.relentless.music.ui.components.ActionTile
+import com.relentless.music.ui.components.MenuRow
+import com.relentless.music.ui.components.SheetHeader
+import com.relentless.music.ui.components.TileRow
 
 /** Asks first, as deleting can't be undone, then deletes [ids]. */
 @Composable
@@ -109,4 +125,82 @@ fun PlaylistSelectionBar(sel: Selection, playlists: List<BrowseItem>) {
         }
     }
     deleting?.let { ids -> DeletePlaylists(ids, onDismiss = { deleting = null }, onConfirm = sel::clear) }
+}
+
+/** The playlist or album a long-press opened the menu for. */
+object CollectionMenu {
+    /** [onSelect] starts picking several; [deletable] offers taking it out of the library. */
+    class Target(val item: BrowseItem, val onSelect: (() -> Unit)?, val deletable: Boolean)
+
+    val target = MutableStateFlow<Target?>(null)
+    fun open(item: BrowseItem, onSelect: (() -> Unit)? = null, deletable: Boolean = false) { target.value = Target(item, onSelect, deletable) }
+
+    /** What holding [item] does: songs, playlists and albums have a menu; mixes and artists don't. */
+    fun hold(item: BrowseItem): (() -> Unit)? = when {
+        item is SongItem -> ({ SongMenu.open(item.song) })
+        item is AlbumItem || item is PlaylistItem && !item.isMix -> ({ open(item) })
+        else -> null
+    }
+}
+
+/** Play, shuffle, queue, download, and (from the library) pick several or delete: for a playlist or album. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CollectionMenuSheet() {
+    val target by CollectionMenu.target.collectAsState()
+    var deleting by remember { mutableStateOf<String?>(null) }
+    deleting?.let { id -> DeletePlaylists(listOf(id), onDismiss = { deleting = null }) }
+    val t = target ?: return
+    val c = Rl.colors
+    val item = t.item
+    val album = item is AlbumItem
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    fun close() { scope.launch { state.hide() }.invokeOnCompletion { CollectionMenu.target.value = null } }
+
+    /** Reads its songs, then does [use]; on the app's scope, as the sheet closes at once. */
+    fun withPage(use: (CollectionPage) -> Unit) {
+        close()
+        AppGraph.scope.launch {
+            runCatching { if (album) AppGraph.ytm.album(item.id) else AppGraph.ytm.playlist(item.id) }
+                .fold(use) { SongMenu.notice(it.message ?: "") }
+        }
+    }
+
+    /** Puts its songs after the current one ([next]) or at the end; with nothing playing, just plays them. */
+    fun queue(next: Boolean) = withPage { page ->
+        val songs = page.songs.filter(AppGraph.player::canPlay)
+        when {
+            songs.isEmpty() -> AppGraph.player.tellOffline()
+            AppGraph.player.state.value.song == null -> AppGraph.player.play(songs)
+            else -> {
+                if (next) songs.asReversed().forEach(AppGraph.player::playNext) else songs.forEach(AppGraph.player::addToQueue)
+                SongMenu.notice(AppGraph.app.getString(if (next) R.string.playing_next else R.string.added_to_queue))
+            }
+        }
+    }
+
+    fun play(shuffled: Boolean) = withPage { page ->
+        // Shuffled from what can play, so offline a random unsaved first song doesn't stop it.
+        val songs = page.songs.filter(AppGraph.player::canPlay)
+        if (songs.isEmpty()) AppGraph.player.tellOffline() else {
+            AppGraph.player.play(if (shuffled) songs.shuffled() else songs)
+            AppGraph.played.played(item.id)
+        }
+    }
+
+    ModalBottomSheet(onDismissRequest = { CollectionMenu.target.value = null }, sheetState = state, containerColor = c.bg) {
+        Column(Modifier.navigationBarsPadding().padding(bottom = Space.md).verticalScroll(rememberScrollState())) {
+            SheetHeader(item.thumbnail, item.title, item.subtitle)
+            TileRow {
+                ActionTile(R.drawable.ic_play, R.string.play) { play(shuffled = false) }
+                ActionTile(R.drawable.ic_shuffle, R.string.shuffle) { play(shuffled = true) }
+                ActionTile(R.drawable.ic_download, R.string.download) { withPage { Playlists.download(item.id, album, it) } }
+            }
+            MenuRow(R.drawable.ic_queue_next, R.string.play_next) { queue(next = true) }
+            MenuRow(R.drawable.ic_queue_add, R.string.add_to_queue) { queue(next = false) }
+            t.onSelect?.let { select -> MenuRow(R.drawable.ic_check_circle, R.string.select_several) { close(); select() } }
+            if (t.deletable) MenuRow(R.drawable.ic_delete, R.string.delete_playlist, tint = c.red) { close(); deleting = item.id }
+        }
+    }
 }

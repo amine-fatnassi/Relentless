@@ -58,6 +58,7 @@ import com.relentless.music.data.model.SongItem
 import com.relentless.music.data.model.formatDuration
 import com.relentless.music.download.DownloadEntry
 import com.relentless.music.playback.hiRes
+import com.relentless.music.ui.screens.CollectionMenu
 import com.relentless.music.ui.theme.Radius
 import com.relentless.music.ui.theme.Rl
 import com.relentless.music.ui.theme.Space
@@ -189,10 +190,11 @@ fun CollectionMark(id: String, modifier: Modifier = Modifier) {
 @Composable
 fun ItemCard(item: BrowseItem, onClick: () -> Unit, width: Dp = 140.dp) {
     val round = item is ArtistItem
-    Column(Modifier.width(width).combinedClickable(onClick = onClick, onLongClick = (item as? SongItem)?.let { { SongMenu.open(it.song) } }), horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start) {
+    Column(Modifier.width(width).combinedClickable(onClick = onClick, onLongClick = CollectionMenu.hold(item)), horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start) {
         Box {
             Artwork(item.thumbnail, width, shape = if (round) CircleShape else RoundedCornerShape(Radius.md), px = 360)
-            if (item is com.relentless.music.data.model.PlaylistItem || item is com.relentless.music.data.model.AlbumItem) {
+            // Only a saved one has a mark: without this the circle behind it showed as a stray dot.
+            if ((item is com.relentless.music.data.model.PlaylistItem || item is com.relentless.music.data.model.AlbumItem) && savedCollection(item.id) != null) {
                 Box(Modifier.align(Alignment.BottomEnd).padding(Space.xs).clip(CircleShape).background(Rl.colors.bg).padding(4.dp)) {
                     CollectionMark(item.id)
                 }
@@ -213,7 +215,7 @@ fun ItemRow(item: BrowseItem, selected: Boolean? = null, onLongClick: (() -> Uni
     Row(
         Modifier.fillMaxWidth().heightIn(min = 64.dp)
             .background(if (selected == true) c.greenSoft else androidx.compose.ui.graphics.Color.Transparent)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick ?: (item as? SongItem)?.let { { SongMenu.open(it.song) } })
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick ?: CollectionMenu.hold(item))
             .padding(horizontal = Space.md, vertical = Space.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -240,7 +242,12 @@ fun ItemRow(item: BrowseItem, selected: Boolean? = null, onLongClick: (() -> Uni
 fun ShelfView(shelf: Shelf, onItem: (BrowseItem) -> Unit, downloads: Map<String, DownloadEntry> = emptyMap(), playingId: String? = null) {
     Column(Modifier.padding(vertical = Space.sm)) {
         if (shelf.title.isNotBlank()) {
-            Text(shelf.title, style = Rl.type.title, color = Rl.colors.ink, modifier = Modifier.padding(horizontal = Space.md, vertical = Space.xs))
+            Row(Modifier.fillMaxWidth().padding(horizontal = Space.md, vertical = Space.xs), verticalAlignment = Alignment.CenterVertically) {
+                Text(shelf.title, style = Rl.type.title, color = Rl.colors.ink, modifier = Modifier.weight(1f))
+                // A shelf of song rows can be played as a whole.
+                val songs = if (shelf.rows) shelf.items.filterIsInstance<SongItem>().map { it.song } else emptyList()
+                if (songs.size > 1) SecondaryButton(stringResource(R.string.play_all), { AppGraph.player.play(songs) })
+            }
         }
         if (shelf.rows) {
             // Columns of four songs side by side; the next column peeks in so it's clear you can swipe.
@@ -249,7 +256,11 @@ fun ShelfView(shelf: Shelf, onItem: (BrowseItem) -> Unit, downloads: Map<String,
                 items(shelf.items.chunked(4), contentType = { "column" }) { column ->
                     Column(Modifier.fillParentMaxWidth(0.88f)) {
                         column.forEach { item ->
-                            if (item is SongItem) SongRow(item.song, { onItem(item) }, download = downloads[item.id], playing = item.id == playingId)
+                            if (item is SongItem) SongRow(item.song, { onItem(item) }, download = downloads[item.id], playing = item.id == playingId) {
+                                IconButton(onClick = { SongMenu.open(item.song) }) {
+                                    Icon(painterResource(R.drawable.ic_more), stringResource(R.string.more), tint = Rl.colors.inkMuted)
+                                }
+                            }
                             else ItemRow(item) { onItem(item) }
                         }
                     }

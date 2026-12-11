@@ -1,6 +1,14 @@
 package com.relentless.music.ui.components
 
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import com.relentless.music.ui.theme.Rl
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -27,6 +35,27 @@ sealed interface Load<out T> {
 class LoadVm<T>(private val fetch: suspend () -> T, private var version: Int = 0) : ViewModel() {
     var state by mutableStateOf<Load<T>>(Load.Loading)
         private set
+
+    /** A pull to refresh is under way: what's shown stays until the new copy is here. */
+    var refreshing by mutableStateOf(false)
+        private set
+
+    fun refresh() {
+        if (refreshing || state is Load.Loading) return
+        if (state is Load.Failed) return reload()
+        refreshing = true
+        viewModelScope.launch {
+            try {
+                // After any edit still being sent, as in [sync].
+                state = Load.Ready(AppGraph.playlistEdits.withLock { fetch() })
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                SongMenu.notice(e.message ?: AppGraph.app.getString(R.string.error_title))
+            } finally {
+                refreshing = false
+            }
+        }
+    }
 
     /** Shown from what was saved while offline (or failed offline): fetched again once back online. */
     private var stale = false
@@ -83,6 +112,21 @@ fun <T> rememberLoad(key: String, version: Int = 0, fetch: suspend () -> T): Loa
     val online by AppGraph.network.online.collectAsState()
     LaunchedEffect(online) { if (online) vm.refreshIfStale() }
     return vm
+}
+
+/** Pull down from the top of [content]'s list to refresh it, with a circle while it does. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun Refreshable(refreshing: Boolean, onRefresh: () -> Unit, content: @Composable () -> Unit) {
+    val state = rememberPullToRefreshState()
+    PullToRefreshBox(
+        refreshing, onRefresh, Modifier.fillMaxSize(), state,
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state, refreshing, Modifier.align(Alignment.TopCenter), containerColor = Rl.colors.surface, color = Rl.colors.greenDeep,
+            )
+        },
+    ) { content() }
 }
 
 /** The standard failure screen: offline or not, with a retry. */

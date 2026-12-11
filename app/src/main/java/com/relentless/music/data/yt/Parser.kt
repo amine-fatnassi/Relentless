@@ -97,6 +97,34 @@ object Parser {
         }
     }
 
+    /** Search's "top result": a song or video to play, or an artist, album or playlist to open. */
+    fun card(r: JsonObject): BrowseItem? {
+        val titleRuns = r.obj("title").runs()
+        val title = joined(titleRuns).takeIf { it.isNotBlank() } ?: return null
+        val subtitleRuns = r.obj("subtitle").runs()
+        val subtitle = joined(subtitleRuns)
+        val thumb = r.obj("thumbnail").bestThumbnail()
+        val nav = r.obj("onTap") ?: titleRuns.firstOrNull()?.obj("navigationEndpoint")
+        nav.obj("watchEndpoint")?.let { w ->
+            val id = w.str("videoId") ?: return null
+            if (videoType(w) == EPISODE) return null
+            val duration = subtitleRuns.map { it.str("text").orEmpty() }.lastOrNull { durationRegex.matches(it.trim()) }
+            return SongItem(
+                Song(
+                    id = id, title = title, artists = artistsFromRuns(subtitleRuns), album = albumFromRuns(subtitleRuns),
+                    durationSec = parseDuration(duration), thumbnail = thumb, isVideo = isVideoType(videoType(w)),
+                ),
+            )
+        }
+        val browseId = nav.str("browseEndpoint", "browseId") ?: return null
+        return when (pageType(nav)) {
+            ALBUM -> AlbumItem(browseId, title, subtitle, thumb)
+            ARTIST, CHANNEL -> ArtistItem(browseId, title, subtitle, thumb)
+            PLAYLIST -> PlaylistItem(browseId.removePrefix("VL"), title, subtitle, thumb)
+            else -> null
+        }
+    }
+
     /** A card (home shelves, library grids). */
     fun twoRow(r: JsonObject): BrowseItem? {
         val title = r.obj("title").text() ?: return null
@@ -161,7 +189,8 @@ object Parser {
             node.obj("musicCarouselShelfRenderer")?.let { s ->
                 val title = s.obj("header", "musicCarouselShelfBasicHeaderRenderer", "title").text() ?: return@let
                 val items = s.arr("contents")?.mapNotNull { parseItem(it) }.orEmpty()
-                if (items.isNotEmpty()) out += Shelf(title, items, rows = s.arr("contents")?.firstOrNull().obj("musicResponsiveListItemRenderer") != null)
+                val more = s.str("header", "musicCarouselShelfBasicHeaderRenderer", "moreContentButton", "buttonRenderer", "navigationEndpoint", "browseEndpoint", "browseId")
+                if (items.isNotEmpty()) out += Shelf(title, items, rows = s.arr("contents")?.firstOrNull().obj("musicResponsiveListItemRenderer") != null, more = more)
             }
             node.obj("musicShelfRenderer")?.let { s ->
                 val items = s.arr("contents")?.mapNotNull { parseItem(it) }.orEmpty()
