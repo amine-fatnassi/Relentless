@@ -42,6 +42,15 @@ object Playlists {
         changed(id)
     }
 
+    /** Saves someone else's playlist or album to the library, or takes it out again. */
+    suspend fun setInLibrary(libraryId: String, save: Boolean) {
+        AppGraph.playlistEdits.withLock {
+            if (save) AppGraph.ytm.addToLibrary(libraryId) else AppGraph.ytm.removeFromLibrary(libraryId)
+        }
+        if (save) deleted -= key(libraryId)
+        changed("") // only the library's lists: the page already shows the change
+    }
+
     /**
      * Deletes the channel's own playlist for good; someone else's only leaves the library. Songs already downloaded
      * stay on the phone.

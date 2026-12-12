@@ -78,7 +78,7 @@ object AppGraph {
     }
     val ytm by lazy { YouTubeMusic(innerTube) }
     val streams by lazy {
-        StreamResolver(innerTube, http, onFormatChanged = { id ->
+        StreamResolver(innerTube, http, solver = com.relentless.music.data.stream.PlayerJsSolver(app, http), onFormatChanged = { id ->
             runCatching { playCache.removeResource(id) }
             // A download half-saved in the old format starts over (a finished one is never re-fetched).
             if (downloads.all.value[id]?.done != true) runCatching { downloadCache.removeResource(id) }

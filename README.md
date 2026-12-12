@@ -210,6 +210,7 @@ Without that file, the release APK is built unsigned.
 
 - Parts of the stream handling, radio logic and music-video matching are adapted from **[Prism](https://github.com/amine-fatnassi/Prism)** (GPL-3.0).
 - **[NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor)** (GPL-3.0) provides the fallback stream links.
+- [yt-dlp's EJS solver](https://github.com/yt-dlp/ejs) (Unlicense), with [meriyah](https://github.com/meriyah/meriyah) and [astring](https://github.com/davidbonnet/astring), unlocks age-restricted and Premium-only songs.
 - **[LRCLIB](https://lrclib.net)** provides synced lyrics.
 
 ## Disclaimer

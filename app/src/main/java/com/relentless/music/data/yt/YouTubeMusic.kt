@@ -123,7 +123,11 @@ class YouTubeMusic(private val api: InnerTube) {
             s.copy(artists = s.artists.ifEmpty { artists }, album = s.album ?: ref, thumbnail = s.thumbnail ?: thumb)
         }
         val year = header.obj("subtitle").text()?.split(" • ")?.lastOrNull().orEmpty()
-        return CollectionPage(browseId, title, listOfNotNull(header.obj("straplineTextOne").text(), year.ifBlank { null }).joinToString(" • "), thumb, songs, playlistId)
+        val (libraryId, inLibrary) = libraryButton(header)
+        return CollectionPage(
+            browseId, title, listOfNotNull(header.obj("straplineTextOne").text(), year.ifBlank { null }).joinToString(" • "), thumb, songs, playlistId,
+            libraryId = libraryId, inLibrary = inLibrary,
+        )
     }
 
     /** A playlist with up to [maxPages] pages of songs (100 a page). */
@@ -157,8 +161,15 @@ class YouTubeMusic(private val api: InnerTube) {
             playlistId = id,
             owned = editable != null && api.signedIn,
             setIds = setIds,
+            libraryId = if (editable == null) libraryButton(header).first else null,
+            inLibrary = libraryButton(header).second,
         )
     }
+
+    /** The header's "Save to library" toggle: the id it saves (null without one, as when signed out) and whether it's on. */
+    private fun libraryButton(header: JsonElement?): Pair<String?, Boolean> = header.findAll("toggleButtonRenderer").firstNotNullOfOrNull { b ->
+        b.findFirst("likeEndpoint").str("target", "playlistId")?.let { it to (b.str("isToggled") == "true") }
+    } ?: (null to false)
 
     private fun setIdsIn(root: JsonElement?): Map<String, String> =
         root.findAll("musicResponsiveListItemRenderer").mapNotNull { r ->
@@ -231,6 +242,10 @@ class YouTubeMusic(private val api: InnerTube) {
     }
 
     /** Takes someone else's playlist out of the library. */
+    suspend fun addToLibrary(playlistId: String) {
+        api.post("like/like", buildJsonObject { putJsonObject("target") { put("playlistId", playlistId.removePrefix("VL")) } })
+    }
+
     suspend fun removeFromLibrary(playlistId: String) {
         api.post("like/removelike", buildJsonObject { putJsonObject("target") { put("playlistId", playlistId.removePrefix("VL")) } })
     }

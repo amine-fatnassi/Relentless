@@ -153,7 +153,7 @@ private fun LikedSongs(key: String, query: String, header: (@Composable () -> Un
 
 @Composable
 private fun LibraryList(key: String, section: Int, query: String, nav: Nav) {
-    val load = rememberLoad("library:$section:$key", if (section == 0) Playlists.listVersion else 0) {
+    val load = rememberLoad("library:$section:$key", if (section == 0 || section == 2) Playlists.listVersion else 0) {
         when (section) {
             0 -> AppGraph.ytm.libraryPlaylists()
             2 -> AppGraph.ytm.libraryAlbums()
