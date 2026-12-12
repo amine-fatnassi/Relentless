@@ -77,7 +77,7 @@ fun LibraryScreen(nav: Nav) {
     var section by rememberSaveable { mutableIntStateOf(0) }
     var query by rememberSaveable { mutableStateOf("") }
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    Column(Modifier.fillMaxSize()) {
+    val header = @Composable {
         // The channel in use, with switching and signing out.
         Row(Modifier.fillMaxWidth().padding(start = Space.md, end = Space.xs, top = Space.lg, bottom = Space.xs), verticalAlignment = Alignment.CenterVertically) {
             Artwork(account.avatar.ifBlank { null }, 48.dp, shape = CircleShape)
@@ -97,18 +97,22 @@ fun LibraryScreen(nav: Nav) {
         LazyRow(contentPadding = PaddingValues(horizontal = Space.md, vertical = Space.sm), horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
             items(sections.size) { i -> Chip(stringResource(sections[i]), i == section) { section = i } }
         }
-        val key = "${account.cookie.hashCode()}:${account.dataSyncId}:${account.authUser}"
-        when {
-            section == 1 -> LikedSongs(key, query)
-            online -> LibraryList(key, section, query.trim(), nav)
-            else -> DownloadedList(section, query.trim(), nav)
+    }
+    val key = "${account.cookie.hashCode()}:${account.dataSyncId}:${account.authUser}"
+    // Offline the header scrolls with the list: under the offline notice there's little room otherwise.
+    when {
+        !online && section != 1 -> DownloadedList(section, query.trim(), nav, header)
+        !online -> LikedSongs(key, query, header)
+        else -> Column(Modifier.fillMaxSize()) {
+            header()
+            if (section == 1) LikedSongs(key, query) else LibraryList(key, section, query.trim(), nav)
         }
     }
 }
 
 /** The downloaded playlists, albums or artists, shown in place of YouTube's lists while offline. */
 @Composable
-private fun DownloadedList(section: Int, query: String, nav: Nav) {
+private fun DownloadedList(section: Int, query: String, nav: Nav, header: @Composable () -> Unit) {
     val all by AppGraph.downloads.all.collectAsState()
     val saved by AppGraph.saved.all.collectAsState()
     val played by AppGraph.played.at.collectAsState()
@@ -116,24 +120,27 @@ private fun DownloadedList(section: Int, query: String, nav: Nav) {
         val kind = when (section) { 0 -> "playlist"; 2 -> "album"; else -> "artist" }
         groups(kind, all.values.filter { it.done }.map { it.song }, all, played)
     }.filter { it.title.contains(query, ignoreCase = true) }
-    if (list.isEmpty() && query.isNotEmpty()) NoMatch()
-    else if (list.isEmpty()) EmptyState(R.drawable.ic_download, stringResource(R.string.downloads_empty_title), stringResource(R.string.downloads_empty_body))
-    else LazyColumn(Modifier.fillMaxSize()) {
+    HeadedList(header) {
+        if (list.isEmpty()) filling {
+            if (query.isNotEmpty()) NoMatch()
+            else EmptyState(R.drawable.ic_download, stringResource(R.string.downloads_empty_title), stringResource(R.string.downloads_empty_body))
+        }
         items(list, key = { it.key }, contentType = { "group" }) { g -> GroupRow(g) { nav.open(Route.Downloaded(g.key)) } }
     }
 }
 
 @Composable
-private fun LikedSongs(key: String, query: String) {
+private fun LikedSongs(key: String, query: String, header: (@Composable () -> Unit)? = null) {
     val load = rememberLoad("liked:$key", Playlists.version("LM")) { AppGraph.ytm.likedSongs() }
     val downloads by AppGraph.downloads.all.collectAsState()
     val playing by AppGraph.player.state.collectAsState()
     when (val s = load.state) {
-        Load.Loading -> SkeletonGroup { Column { repeat(8) { SongRowSkeleton() } } }
-        is Load.Failed -> FailedState(s, load::reload)
+        Load.Loading -> Column { header?.invoke(); SkeletonGroup { Column { repeat(8) { SongRowSkeleton() } } } }
+        is Load.Failed -> Column { header?.invoke(); FailedState(s, load::reload) }
         is Load.Ready<List<Song>> -> Refreshable(load.refreshing, load::refresh) {
             val shown = remember(s.value, query) { s.value.matching(query) }
             LazyColumn(Modifier.fillMaxSize()) {
+                if (header != null) item(key = "header") { header() }
                 if (shown.isEmpty()) item { Box(Modifier.fillParentMaxSize()) { if (s.value.isEmpty()) Nothing() else NoMatch() } }
                 itemsIndexed(shown, key = { _, it -> it.id }) { _, song ->
                     // A found song plays within all the liked ones, so what follows isn't just the matches.

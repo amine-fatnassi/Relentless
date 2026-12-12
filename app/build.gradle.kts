@@ -12,8 +12,8 @@ android {
         applicationId = "com.relentless.music"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "1.6.0"
+        versionCode = 8
+        versionName = "1.6.1"
     }
 
     // Release signing comes from keystore.properties (kept out of git); without it the release is left unsigned.

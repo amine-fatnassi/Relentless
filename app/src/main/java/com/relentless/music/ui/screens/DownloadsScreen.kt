@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -126,44 +128,60 @@ fun DownloadsScreen(nav: Nav) {
     val shownDone = remember(shownEntries) { shownEntries.filter { it.done }.map { it.song } }
     val allGroups = remember(all, done, savedList, played) { kinds.associateWith { k -> if (k == "songs" || k == "device") emptyList() else groups(k, done, all, played) } }
     val counts = listOf(done.size, device?.size, allGroups["playlist"]?.size, allGroups["album"]?.size, allGroups["artist"]?.size)
-    Column(Modifier.fillMaxSize()) {
+    val chips = rememberLazyListState()
+    val size = Formatter.formatShortFileSize(LocalContext.current, entries.sumOf { it.bytes })
+    val header = @Composable {
         SectionHeader(
             stringResource(R.string.downloads_title),
-            pluralStringResource(R.plurals.downloads_count, done.size, done.size, Formatter.formatShortFileSize(LocalContext.current, entries.sumOf { it.bytes })),
+            pluralStringResource(R.plurals.downloads_count, done.size, done.size, size),
             Modifier.padding(start = Space.md, end = Space.md, top = Space.lg, bottom = Space.xs), big = true,
         )
         SearchField(query, { query = it }, onSubmit = {}, modifier = Modifier.padding(horizontal = Space.md, vertical = Space.xs), hint = R.string.downloads_search_hint)
-        LazyRow(contentPadding = PaddingValues(horizontal = Space.md, vertical = Space.sm), horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+        LazyRow(state = chips, contentPadding = PaddingValues(horizontal = Space.md, vertical = Space.sm), horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
             items(sections.size) { i ->
                 // Each section says how many it holds.
                 val n = counts[i]
                 Chip(if (n == null || n == 0) stringResource(sections[i]) else "${stringResource(sections[i])} · $n", i == section) { section = i }
             }
         }
-        when {
-            section == 1 -> DeviceSongs(query)
-            all.isEmpty() -> EmptyState(R.drawable.ic_download, stringResource(R.string.downloads_empty_title), stringResource(R.string.downloads_empty_body))
-            section == 0 -> {
-                PlayButtons(shownDone)
-                SongList(shownEntries, shownDone)
+    }
+    when {
+        section == 1 -> DeviceSongs(query, header)
+        all.isEmpty() -> HeadedList(header) {
+            filling { EmptyState(R.drawable.ic_download, stringResource(R.string.downloads_empty_title), stringResource(R.string.downloads_empty_body)) }
+        }
+        section == 0 -> SongList(shownEntries, shownDone) {
+            header()
+            PlayButtons(shownDone)
+        }
+        else -> {
+            val list = remember(allGroups, section, query) {
+                allGroups[kinds[section]].orEmpty().filter { g -> g.title.contains(query.trim(), ignoreCase = true) || g.songs.matching(query).isNotEmpty() }
             }
-            else -> {
-                val list = remember(allGroups, section, query) {
-                    allGroups[kinds[section]].orEmpty().filter { g -> g.title.contains(query.trim(), ignoreCase = true) || g.songs.matching(query).isNotEmpty() }
-                }
-                if (list.isEmpty()) Text(stringResource(R.string.library_nothing), style = Rl.type.body, color = Rl.colors.inkMuted, modifier = Modifier.padding(Space.md))
-                else LazyColumn(Modifier.fillMaxSize()) {
-                    items(list, key = { it.key }, contentType = { "group" }) { g -> GroupRow(g) { nav.open(Route.Downloaded(g.key)) } }
-                    item { Spacer(Modifier.height(Space.lg)) }
-                }
+            HeadedList(header) {
+                if (list.isEmpty()) item { Text(stringResource(R.string.library_nothing), style = Rl.type.body, color = Rl.colors.inkMuted, modifier = Modifier.padding(Space.md)) }
+                items(list, key = { it.key }, contentType = { "group" }) { g -> GroupRow(g) { nav.open(Route.Downloaded(g.key)) } }
+                item { Spacer(Modifier.height(Space.lg)) }
             }
         }
     }
 }
 
+/** A list with the page's top part as its first item, so the whole page scrolls, not just what's under it. */
+@Composable
+internal fun HeadedList(header: @Composable () -> Unit, modifier: Modifier = Modifier.fillMaxSize(), body: LazyListScope.() -> Unit) {
+    LazyColumn(modifier) {
+        item(key = "header") { header() }
+        body()
+    }
+}
+
+/** An empty state or a notice filling most of what's under the header. */
+internal fun LazyListScope.filling(content: @Composable () -> Unit) = item { Box(Modifier.fillParentMaxHeight(0.6f)) { content() } }
+
 /** The phone's own music files: asks to read them first, then lists them (searchable, playable offline). */
 @Composable
-private fun DeviceSongs(query: String) {
+private fun DeviceSongs(query: String, header: @Composable () -> Unit) {
     val local = AppGraph.local
     val songs by local.songs.collectAsState()
     val playing by AppGraph.player.state.collectAsState()
@@ -171,16 +189,18 @@ private fun DeviceSongs(query: String) {
     val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { allowed = it }
     LaunchedEffect(allowed) { if (allowed) local.refresh() }
     if (!allowed) {
-        EmptyState(
-            R.drawable.ic_phone, stringResource(R.string.device_permission_title), stringResource(R.string.device_permission_body),
-            action = stringResource(R.string.device_permission_allow), onAction = { ask.launch(local.permission) },
-        )
+        HeadedList(header) {
+            filling {
+                EmptyState(
+                    R.drawable.ic_phone, stringResource(R.string.device_permission_title), stringResource(R.string.device_permission_body),
+                    action = stringResource(R.string.device_permission_allow), onAction = { ask.launch(local.permission) },
+                )
+            }
+        }
         return
     }
-    val list = songs ?: return
+    val list = songs.orEmpty()
     val shown = list.matching(query)
-    if (list.isEmpty()) { Text(stringResource(R.string.device_empty), style = Rl.type.body, color = Rl.colors.inkMuted, modifier = Modifier.padding(Space.md)); return }
-    PlayButtons(shown)
     val sel = com.relentless.music.ui.components.rememberSelection()
     var refreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -191,7 +211,8 @@ private fun DeviceSongs(query: String) {
             // The read can be instant: the circle stays long enough to be seen (and to know to go away).
             scope.launch { local.refresh(); delay(400); refreshing = false }
         }) {
-        LazyColumn(Modifier.fillMaxSize()) {
+        HeadedList({ header(); PlayButtons(shown) }) {
+            if (songs != null && list.isEmpty()) item { Text(stringResource(R.string.device_empty), style = Rl.type.body, color = Rl.colors.inkMuted, modifier = Modifier.padding(Space.md)) }
             items(shown, key = { it.id }, contentType = { "song" }) { s ->
                 SongRow(
                     s, onClick = { if (sel.active) sel.toggle(s.id) else AppGraph.player.play(shown, shown.indexOf(s)) },
@@ -215,14 +236,15 @@ fun DownloadedGroupScreen(key: String, nav: Nav) {
     Column(Modifier.fillMaxSize()) {
         TopBar(g?.title.orEmpty(), nav.back)
         if (g == null) return
+        // A saved playlist or album lists every song, the ones that didn't download too (tap one to try again).
+        val source = g.key.takeIf { it.startsWith("playlist:") || it.startsWith("album:") }?.substringAfter(':')
+        SongList(g.entries.ifEmpty { g.songs.mapNotNull { all[it.id] } }, g.songs, source) {
         Column(Modifier.fillMaxWidth().padding(Space.md), horizontalAlignment = Alignment.CenterHorizontally) {
             Artwork(g.cover, 160.dp, shape = if (g.round) CircleShape else RoundedCornerShape(Radius.md), px = 544)
             Spacer(Modifier.height(Space.sm))
             Text(g.title, style = Rl.type.headline, color = Rl.colors.ink)
             Text(groupCount(g), style = Rl.type.bodySm, color = Rl.colors.inkMuted)
         }
-        // A saved playlist or album lists every song, the ones that didn't download too (tap one to try again).
-        val source = g.key.takeIf { it.startsWith("playlist:") || it.startsWith("album:") }?.substringAfter(':')
         PlayButtons(g.songs, source, centered = true)
         if (source != null && g.entries.any { it.active }) {
             SecondaryButton(
@@ -234,7 +256,7 @@ fun DownloadedGroupScreen(key: String, nav: Nav) {
                 Modifier.padding(horizontal = Space.md, vertical = Space.xs), icon = R.drawable.ic_close,
             )
         }
-        SongList(g.entries.ifEmpty { g.songs.mapNotNull { all[it.id] } }, g.songs, source)
+        }
     }
 }
 
@@ -282,13 +304,13 @@ private fun RoundButton(icon: Int, label: Int, size: Dp, fill: Color, tint: Colo
 }
 
 @Composable
-private fun SongList(entries: List<DownloadEntry>, done: List<Song>, source: String? = null) {
+private fun SongList(entries: List<DownloadEntry>, done: List<Song>, source: String? = null, header: @Composable () -> Unit) {
     val playing by AppGraph.player.state.collectAsState()
     val ctx = LocalContext.current
     // Removing is done by picking songs (long-press), not a button on every row.
     val sel = com.relentless.music.ui.components.rememberSelection()
     Column(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.weight(1f)) {
+        HeadedList(header, Modifier.weight(1f)) {
             items(entries, key = { it.song.id }, contentType = { "song" }) { e ->
                 SongRow(
                     e.song,
