@@ -12,8 +12,8 @@ android {
         applicationId = "com.relentless.music"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.6.1"
+        versionCode = 9
+        versionName = "1.6.2"
     }
 
     // Release signing comes from keystore.properties (kept out of git); without it the release is left unsigned.
@@ -79,6 +79,8 @@ dependencies {
 
     // Stream links when YouTube's direct answer has none (GPL-3.0)
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")
+    // Runs yt-dlp's solver (assets/ejs) to unlock the links of age-restricted and Premium-only songs.
+    implementation("androidx.javascriptengine:javascriptengine:1.1.1")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 
     debugImplementation("androidx.compose.ui:ui-tooling")

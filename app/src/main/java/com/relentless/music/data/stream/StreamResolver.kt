@@ -67,6 +67,8 @@ class StreamResolver(
     private val dataSaver: () -> Boolean = { false },
     /** Where each song's format is kept across restarts (its cached bytes outlive the process). */
     private val formats: android.content.SharedPreferences? = null,
+    /** Unlocks the links the account is given. */
+    private val solver: PlayerJsSolver,
 ) {
     private val cache = ConcurrentHashMap<String, ResolvedStream>()
     private val inflight = ConcurrentHashMap<String, CompletableFuture<ResolvedStream>>()
@@ -122,7 +124,12 @@ class StreamResolver(
         }
         try {
             val started = System.nanoTime()
-            val s = (if (videoId in directRefused) null else direct(videoId)) ?: viaNewPipe(videoId)
+            val s = (if (videoId in directRefused) null else direct(videoId)) ?: try {
+                viaNewPipe(videoId)
+            } catch (e: IOException) {
+                // Refused to a signed-out visitor (age-restricted, Premium-only): asked again with the account.
+                (if (innerTube.signedIn) viaAccount(videoId) else null) ?: throw e
+            }
             if (s.itag != 0) {
                 val before = rememberedItag(videoId)
                 itags[videoId] = s.itag
@@ -168,6 +175,63 @@ class StreamResolver(
             via = "direct",
             itag = best.str("itag")?.toIntOrNull() ?: 0,
         )
+    }
+
+    /** As the signed-in user: the first of YouTube's apps that answers with audio. Null when none does. */
+    private fun viaAccount(videoId: String): ResolvedStream? {
+        val (playerId, timestamp) = try { solver.currentPlayer() } catch (e: Exception) { Log.w("RelStream", "player script: $e"); return null }
+        for (client in InnerTube.PlayerClient.entries) {
+            try {
+                val res = innerTube.signedInPlayer(client, videoId, timestamp)
+                val status = res.str("playabilityStatus", "status")
+                if (status != "OK") {
+                    Log.i("RelStream", "$videoId as ${client.name}: $status (${res.str("playabilityStatus", "reason")})")
+                    continue
+                }
+                val data = res.obj("streamingData") ?: continue
+                val audio = data.arr("adaptiveFormats").orEmpty().mapNotNull { it as? JsonObject }
+                    .filter { it.str("mimeType")?.startsWith("audio/") == true && it.arr("drmFamilies").isNullOrEmpty() }
+                    .filter { it.str("url") != null || it.str("signatureCipher") != null }
+                    .filter { it.obj("audioTrack")?.str("audioIsDefault") != "false" }
+                val best = audio.firstOrNull { it.str("itag")?.toIntOrNull() == rememberedItag(videoId) }
+                    ?: audio.pick { worth(it.str("mimeType").orEmpty(), (it.str("averageBitrate") ?: it.str("bitrate"))?.toIntOrNull()?.div(1000) ?: 0) }
+                    ?: continue
+                val expiresIn = data.str("expiresInSeconds")?.toLongOrNull() ?: 3600
+                return ResolvedStream(
+                    url = unlock(playerId, best.str("url"), best.str("signatureCipher")),
+                    mime = best.str("mimeType")!!.substringBefore(";"),
+                    kbps = ((best.str("averageBitrate") ?: best.str("bitrate"))?.toIntOrNull() ?: 0) / 1000,
+                    contentLength = best.str("contentLength")?.toLongOrNull() ?: -1,
+                    expiresAtMs = System.currentTimeMillis() + expiresIn * 1000 - 10 * 60_000,
+                    via = "account (${client.name})",
+                    itag = best.str("itag")?.toIntOrNull() ?: 0,
+                )
+            } catch (e: Exception) {
+                Log.w("RelStream", "$videoId as ${client.name}: $e")
+            }
+        }
+        return null
+    }
+
+    /** A playable link: the signature put back (ciphered links) and YouTube's "n" throttling parameter solved. */
+    private fun unlock(playerId: String, direct: String?, cipher: String?): String {
+        var sig: String? = null
+        var param = "signature"
+        val base = direct ?: run {
+            val q = cipher!!.split('&').associate { Uri.decode(it.substringBefore('=')) to Uri.decode(it.substringAfter('=', "")) }
+            sig = q["s"]
+            param = q["sp"] ?: param
+            q["url"]?.takeIf { sig != null } ?: throw StreamException("Couldn't read this song's link")
+        }
+        val uri = Uri.parse(base)
+        val n = uri.getQueryParameter("n")
+        if (sig == null && n == null) return base
+        val (solvedSig, solvedN) = solver.solve(playerId, sig, n)
+        val out = uri.buildUpon().clearQuery()
+        uri.queryParameterNames.filter { it != "n" && it != param }.forEach { k -> uri.getQueryParameters(k).forEach { out.appendQueryParameter(k, it) } }
+        (solvedN ?: n)?.let { out.appendQueryParameter("n", it) }
+        if (sig != null) out.appendQueryParameter(param, solvedSig ?: throw StreamException("Couldn't unlock this song"))
+        return out.build().toString()
     }
 
     private val videos = ConcurrentHashMap<String, Pair<String, Long>>()

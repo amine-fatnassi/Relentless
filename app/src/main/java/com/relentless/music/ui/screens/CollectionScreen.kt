@@ -94,12 +94,31 @@ fun CollectionScreen(id: String, album: Boolean, nav: Nav) {
                 }
                 val edit = if (!album && page.owned) PlaylistEdit(page, onChanged = load::replace, reload = load::reload) else null
                 val source = if (album) id else page.id
+                // Saved or removed: shown at once, put back if YouTube says no.
+                val library = page.libraryId?.takeIf { AppGraph.accounts.current.signedIn }?.let { libraryId ->
+                    @Composable {
+                        SecondaryButton(
+                            stringResource(if (page.inLibrary) R.string.in_library else R.string.add_to_library),
+                            {
+                                val save = !page.inLibrary
+                                load.replace(page.copy(inLibrary = save))
+                                AppGraph.scope.launch {
+                                    runCatching { com.relentless.music.data.library.Playlists.setInLibrary(libraryId, save) }.onFailure {
+                                        load.replace(page)
+                                        com.relentless.music.ui.components.SongMenu.notice(AppGraph.app.getString(R.string.edit_failed, it.message ?: ""))
+                                    }
+                                }
+                            },
+                            icon = if (page.inLibrary) R.drawable.ic_check else R.drawable.ic_add,
+                        )
+                    }
+                }
                 Refreshable(load.refreshing, load::refresh) { SongList(page.songs, after = { if (!album) suggestions(page) }, playlist = edit, source = source) {
                     PageHeader(page.thumbnail, page.title, source, saveAll, page.subtitle.let { sub ->
                         // Playlists already say how many songs they have; albums don't.
                         if (Regex("\\b${page.songs.size}\\b").containsMatchIn(sub)) sub
                         else listOf(sub, pluralStringResource(R.plurals.songs_count, page.songs.size, page.songs.size)).filter { it.isNotBlank() }.joinToString(" • ")
-                    }, page.songs, round = false)
+                    }, page.songs, round = false, library = library)
                 } }
             }
         }
@@ -128,7 +147,10 @@ fun ArtistScreen(id: String, nav: Nav) {
 }
 
 @Composable
-private fun PageHeader(cover: String?, title: String, savedId: String, downloadAll: () -> Unit, sub: String, songs: List<Song>, round: Boolean) {
+private fun PageHeader(
+    cover: String?, title: String, savedId: String, downloadAll: () -> Unit, sub: String, songs: List<Song>, round: Boolean,
+    library: (@Composable () -> Unit)? = null,
+) {
     Column(Modifier.fillMaxWidth().padding(Space.md), horizontalAlignment = Alignment.CenterHorizontally) {
         Artwork(cover, 200.dp, shape = if (round) CircleShape else RoundedCornerShape(Radius.md), px = 544)
         Spacer(Modifier.height(Space.md))
@@ -165,6 +187,10 @@ private fun PageHeader(cover: String?, title: String, savedId: String, downloadA
             if (progress != null && !progress.finished) {
                 Spacer(Modifier.height(Space.xs))
                 SecondaryButton(stringResource(R.string.cancel_download), { AppGraph.downloads.cancel(savedId) }, icon = R.drawable.ic_close)
+            }
+            if (library != null) {
+                Spacer(Modifier.height(Space.xs))
+                library()
             }
         }
     }

@@ -251,6 +251,75 @@ class InnerTube(
         http.newCall(req).execute().use { r -> readJson(r.code, r.isSuccessful, r.body.string()) }
     }
 
+    /**
+     * The YouTube apps that can be asked for a song's audio with the account, for what a signed-out visitor is refused
+     * (age-restricted, Premium-only). Names and versions are yt-dlp's, as Prism uses them.
+     */
+    enum class PlayerClient(
+        val clientName: String, val nameId: Int, val version: String, val userAgent: String,
+        val extra: Map<String, String> = emptyMap(),
+    ) {
+        TV_SAMSUNG(
+            "TVHTML5", 7, "5.20260707",
+            "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
+            mapOf("deviceMake" to "Samsung", "deviceModel" to "UKS9800", "osName" to "Tizen", "osVersion" to "2.4.0"),
+        ),
+        WEB_EMBEDDED(
+            "WEB_EMBEDDED_PLAYER", 56, "2.20260708.00.00",
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)",
+        ),
+        TV_OLD("TVHTML5", 7, "5.20260707", "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"),
+    }
+
+    /**
+     * A song's player response as the signed-in user. [signatureTimestamp] is the current player script's, so the
+     * links' signatures can be solved with it. Blocking.
+     */
+    fun signedInPlayer(client: PlayerClient, videoId: String, signatureTimestamp: Int): JsonObject {
+        val a = account
+        val origin = "https://www.youtube.com"
+        val payload = buildJsonObject {
+            putJsonObject("context") {
+                putJsonObject("client") {
+                    put("clientName", client.clientName)
+                    put("clientVersion", client.version)
+                    client.extra.forEach { (k, v) -> put(k, v) }
+                    put("hl", hl)
+                    put("gl", gl)
+                    put("userAgent", client.userAgent)
+                    if (a.visitorData.isNotBlank()) put("visitorData", a.visitorData)
+                }
+                putJsonObject("user") { onBehalfOfUser()?.let { put("onBehalfOfUser", it) } }
+            }
+            put("videoId", videoId)
+            put("contentCheckOk", true)
+            put("racyCheckOk", true)
+            putJsonObject("playbackContext") {
+                putJsonObject("contentPlaybackContext") {
+                    put("html5Preference", "HTML5_PREF_WANTS")
+                    put("signatureTimestamp", signatureTimestamp)
+                }
+            }
+        }
+        val req = Request.Builder()
+            .url("$origin/youtubei/v1/player?prettyPrint=false")
+            .post(payload.toString().toRequestBody(JSON_TYPE))
+            .header("User-Agent", client.userAgent)
+            .header("Origin", origin)
+            .header("Referer", "$origin/")
+            .header("X-Origin", origin)
+            .header("X-YouTube-Client-Name", client.nameId.toString())
+            .header("X-YouTube-Client-Version", client.version)
+            .header("Cookie", a.cookie)
+            .header("X-Goog-AuthUser", a.authUser.toString())
+            .apply {
+                if (a.visitorData.isNotBlank()) header("X-Goog-Visitor-Id", a.visitorData)
+                authorization(a.cookie, origin)?.let { header("Authorization", it) }
+            }
+            .build()
+        return http.newCall(req).execute().use { r -> readJson(r.code, r.isSuccessful, r.body.string()) }
+    }
+
     @Volatile private var visionVisitor: String? = null
 
     private fun visionOsPost(endpoint: String, body: JsonObject, visitor: String?): JsonObject {

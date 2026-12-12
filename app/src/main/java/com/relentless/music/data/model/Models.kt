@@ -73,6 +73,9 @@ data class CollectionPage(
     val owned: Boolean = false,
     /** A playlist's entry ids by song: what YouTube needs to move or remove that song (playlists only). */
     val setIds: Map<String, String> = emptyMap(),
+    /** Someone else's playlist or album that can be saved: the id YouTube saves it by (null when it can't be). */
+    val libraryId: String? = null,
+    val inLibrary: Boolean = false,
 )
 
 /** An artist page: their top songs and the shelves under them (albums, singles, videos…). */
