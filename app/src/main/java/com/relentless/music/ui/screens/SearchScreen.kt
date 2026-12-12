@@ -296,12 +296,8 @@ private fun OfflineResults(query: String) {
     LaunchedEffect(Unit) { if (device == null) AppGraph.local.refresh() }
     val pool = (downloads.values.filter { it.done }.map { it.song } + device.orEmpty()).distinctBy { it.id }
     val found = pool.matching(query)
-    OfflineBanner(R.string.search_offline)
-    if (found.isEmpty()) {
-        EmptyState(R.drawable.ic_search, stringResource(R.string.search_none_title), stringResource(R.string.search_none_body))
-        return
-    }
-    LazyColumn(Modifier.fillMaxSize()) {
+    HeadedList({ OfflineBanner(R.string.search_offline) }) {
+        if (found.isEmpty()) filling { EmptyState(R.drawable.ic_search, stringResource(R.string.search_none_title), stringResource(R.string.search_none_body)) }
         items(found, key = { it.id }) { s ->
             SongRow(s, { AppGraph.player.play(found, found.indexOf(s)) }, download = downloads[s.id], playing = s.id == playing.song?.id)
         }
