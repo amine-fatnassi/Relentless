@@ -70,7 +70,8 @@ fun TabBar(tabs: List<TabItem>, selected: Int, onSelect: (Int) -> Unit) {
             )
             Column(
                 Modifier
-                    .weight(1f)
+                    // Longer names get more room, so six tabs still fit on one line each.
+                    .weight(maxOf(tab.label.length, 6).toFloat())
                     .fillMaxHeight()
                     .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Tab) { onSelect(i) },
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -81,7 +82,7 @@ fun TabBar(tabs: List<TabItem>, selected: Int, onSelect: (Int) -> Unit) {
                     modifier = Modifier.size(26.dp).graphicsLayer { scaleX = scale; scaleY = scale },
                 )
                 Spacer(Modifier.height(4.dp))
-                Text(tab.label, style = Rl.type.label, color = tint)
+                Text(tab.label, style = Rl.type.label, color = tint, maxLines = 1, softWrap = false)
             }
         }
     }

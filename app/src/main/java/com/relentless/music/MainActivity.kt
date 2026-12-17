@@ -117,12 +117,15 @@ private fun AppShell() {
     var opens by remember { mutableIntStateOf(0) }
     val playing by AppGraph.player.state.collectAsState()
     val nav = remember { Nav(open = { stack.add(it.encode()) }, back = { stack.removeLastOrNull() }) }
+    val boosted = AppGraph.settings.state.collectAsState().value.boost > 0 && com.relentless.music.playback.Boost.supported.collectAsState().value
     val tabs = listOf(
         TabItem(stringResource(R.string.tab_home), R.drawable.ic_home, R.drawable.ic_home_outline),
         TabItem(stringResource(R.string.tab_search), R.drawable.ic_search),
         TabItem(stringResource(R.string.tab_library), R.drawable.ic_library, R.drawable.ic_library_outline),
         TabItem(stringResource(R.string.tab_downloads), R.drawable.ic_download),
         TabItem(stringResource(R.string.tab_stats), R.drawable.ic_stats),
+        // Says Active while music is playing louder than normal.
+        TabItem(stringResource(if (playing.isPlaying && boosted) R.string.tab_boost_active else R.string.tab_boost), R.drawable.ic_boost),
     )
     // Losing the connection (or starting without one) opens Downloads, once per drop: leaving it isn't undone.
     val online by AppGraph.network.online.collectAsState()
@@ -147,7 +150,8 @@ private fun AppShell() {
                         1 -> SearchScreen(nav)
                         2 -> LibraryScreen(nav)
                         3 -> DownloadsScreen(nav)
-                        else -> StatsScreen(nav)
+                        4 -> StatsScreen(nav)
+                        else -> com.relentless.music.ui.screens.BoostScreen()
                     }
                 }
                 val top = stack.lastOrNull()?.let(Route::decode)

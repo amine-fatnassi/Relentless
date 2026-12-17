@@ -258,4 +258,24 @@
     <string name="add_to_library">Add to library</string>
     <string name="in_library">In library</string>
     <string name="offline_not_downloaded">You\'re offline. You can\'t play this, it isn\'t downloaded.</string>
+
+    <string name="tab_boost">Boost</string>
+    <string name="tab_boost_active">Active</string>
+    <string name="boost_title">Volume booster</string>
+    <string name="boost_active">Active · boosting your music</string>
+    <string name="boost_ready">Ready · starts when music plays</string>
+    <string name="boost_off">Off · normal volume</string>
+    <string name="boost_unsupported">This phone doesn\'t allow boosting</string>
+    <string name="boost_zone_safe">safe zone</string>
+    <string name="boost_zone_caution">caution</string>
+    <string name="boost_zone_danger">high risk</string>
+    <string name="boost_safe_up_to">Safe up to %1$d%%</string>
+    <string name="boost_chip_off">Off</string>
+    <string name="boost_warn_caution">Past the safe zone. Sound may distort, and long listening at this level can harm your hearing and strain your speaker.</string>
+    <string name="boost_warn_danger">High risk. This can permanently damage your hearing, headphones or speaker. Use it only briefly.</string>
+    <string name="boost_tips">Turn the phone\'s volume all the way up first; the boost adds on top, only for music in Relentless. On headphones, keep it low and take breaks: the WHO advises no more than 40 hours a week at 80 dB, and half that time for every 3 dB more. Connecting headphones brings the boost back to the safe zone.</string>
+    <string name="boost_risk_title">Go past the safe zone?</string>
+    <string name="boost_risk_body">Above %1$d%% you can damage your hearing, headphones or phone speaker, and sound may distort. Damaged hearing does not come back. Continue only at your own risk.</string>
+    <string name="boost_risk_accept">I accept the risk</string>
+    <string name="boost_risk_cancel">Stay safe</string>
 </resources>

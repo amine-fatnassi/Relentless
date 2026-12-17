@@ -21,6 +21,8 @@ data class Prefs(
     val keepHistory: Boolean = true,
     /** Losing the connection opens Downloads. */
     val offlineToDownloads: Boolean = false,
+    /** Extra volume over 100%, 0 (off) to 100; see [com.relentless.music.playback.Boost]. */
+    val boost: Int = 0,
 )
 
 class SettingsStore(private val context: Context) {
@@ -32,7 +34,8 @@ class SettingsStore(private val context: Context) {
     private fun read(): Prefs {
         // 1.4.0: offline, the app now shows the music as it was last online, so it stays where it is by default.
         if (!prefs.contains("offlineLastState")) prefs.edit { putBoolean("offlineToDownloads", false); putBoolean("offlineLastState", true) }
-        return readPrefs()
+        // A boost past the safe zone doesn't outlive the app: it must be chosen again, with its warning.
+        return readPrefs().let { it.copy(boost = it.boost.coerceIn(0, com.relentless.music.playback.Boost.SAFE)) }
     }
 
     private fun readPrefs() = Prefs(
@@ -42,6 +45,7 @@ class SettingsStore(private val context: Context) {
         ownInRadio = prefs.getBoolean("ownInRadio", true),
         keepHistory = prefs.getBoolean("keepHistory", true),
         offlineToDownloads = prefs.getBoolean("offlineToDownloads", false),
+        boost = prefs.getInt("boost", 0),
     )
 
     fun update(change: (Prefs) -> Prefs) {
@@ -49,6 +53,7 @@ class SettingsStore(private val context: Context) {
         prefs.edit {
             putString("theme", p.theme.name); putBoolean("dataSaver", p.dataSaver); putBoolean("freshRadio", p.freshRadio)
             putBoolean("ownInRadio", p.ownInRadio); putBoolean("keepHistory", p.keepHistory); putBoolean("offlineToDownloads", p.offlineToDownloads)
+            putInt("boost", p.boost)
         }
         val themeChanged = p.theme != _state.value.theme
         _state.value = p

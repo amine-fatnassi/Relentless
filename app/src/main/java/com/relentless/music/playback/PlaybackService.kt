@@ -8,6 +8,7 @@ import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -24,6 +25,7 @@ import com.relentless.music.MainActivity
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private var tracker: PlayTracker? = null
+    private var boost: Boost.Effect? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -34,6 +36,10 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+        // A session id of our own, known before the first sound, for the volume booster to hold on to.
+        val audioSession = Util.generateAudioSessionIdV21(this)
+        player.audioSessionId = audioSession
+        boost = Boost.Effect(this, audioSession)
         player.addListener(RetryOnRefusal(player))
         tracker = PlayTracker(player).also(player::addListener)
         val open = PendingIntent.getActivity(
@@ -53,6 +59,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         tracker?.flush()
+        boost?.release()
+        boost = null
         session?.run { player.release(); release() }
         session = null
         super.onDestroy()

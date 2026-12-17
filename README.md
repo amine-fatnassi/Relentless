@@ -51,6 +51,7 @@
     - lyrics that scroll along with the song;
     - YouTube Music's related songs, mixes, albums and artists.
   - The sheet follows your finger and keeps the speed of a flick; pull down from the top of a list to close it.
+- **Volume booster:** a *Boost* tab takes the music past the phone's maximum, up to 200% (+15 dB), for Relentless only. Up to 140% is the safe zone; going further asks you to accept the risk and shows warnings. The tab says *Active* while boosted music plays. After a restart, or when headphones connect, it drops back to the safe zone.
 - **Synced lyrics:** YouTube Music's own lyrics first, then [LRCLIB](https://lrclib.net), then plain text. Lyrics are cached on the phone.
 - **Search like YouTube Music**
   - Results open on **All** (YouTube's top result first, videos included); the Songs, Videos and other filters keep loading as you scroll.
